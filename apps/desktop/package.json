@@ -1,0 +1,14 @@
+{
+  "name": "@messenger/desktop",
+  "version": "0.0.1",
+  "private": true,
+  "main": "main.cjs",
+  "scripts": {
+    "dev": "electron .",
+    "build": "pnpm --filter @messenger/web build",
+    "start": "electron ."
+  },
+  "devDependencies": {
+    "electron": "^32.0.0"
+  }
+}

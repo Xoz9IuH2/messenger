@@ -41,3 +41,19 @@ export interface SendMessagePayload {
   roomId: string;
   text: string;
 }
+
+export interface CryptoCoin {
+  id: string;
+  symbol: string;
+  name: string;
+  image: string;
+  currentPrice: number;
+  priceChangePercentage24h: number;
+  marketCap: number;
+  marketCapRank: number;
+}
+
+export interface CryptoMarketsResponse {
+  coins: CryptoCoin[];
+  updatedAt: string;
+}
