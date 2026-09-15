@@ -1,7 +1,32 @@
 import { Module } from '@nestjs/common';
 import { ChatModule } from './modules/chat/chat.module.js';
+import { ConfigModule, ConfigService } from '@nestjs/config';
+import { TypeOrmModule } from '@nestjs/typeorm';
+import { UsersModule } from './modules/users/users.module.js';
+import { AuthModule } from './modules/auth/auth.module.js';
 
 @Module({
-  imports: [ChatModule],
+  imports: [
+    AuthModule,
+    UsersModule,
+    ChatModule,
+    TypeOrmModule.forRootAsync({
+      imports: [ConfigModule],
+      inject: [ConfigService],
+      useFactory: (config:ConfigService) => ({ 
+        type: 'postgres',
+        url: config.get<string>('DATABASE_URL'),
+        synchronize: true,
+        autoLoadEntities: true,
+        logging: true,
+      }),
+    }),
+    ConfigModule.forRoot({
+      isGlobal: true,
+    })
+  ],
+
+  
+  
 })
 export class AppModule {}

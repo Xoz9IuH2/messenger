@@ -10,6 +10,8 @@ import {
 import { Server, Socket } from 'socket.io';
 import { WsEvents, type SendMessagePayload, type Message } from '@messenger/shared';
 import { randomUUID } from 'node:crypto';
+import { JwtService } from '@nestjs/jwt';
+
 
 /**
  * WebSocket-шлюз чата.
@@ -18,11 +20,28 @@ import { randomUUID } from 'node:crypto';
  */
 @WebSocketGateway({ cors: { origin: '*' } })
 export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
+  constructor(private readonly jwt: JwtService) {}
   @WebSocketServer()
   server!: Server;
 
-  handleConnection(client: Socket) {
-    console.log(`Клиент подключился: ${client.id}`);
+  async handleConnection(client: Socket) {
+    const token = client.handshake.auth?.token;
+    if (!token) {
+      client.disconnect();
+      return;
+    }
+    try{
+      const payload = await this.jwt.verifyAsync(token);
+      client.data.userId = {
+        id: payload.sub,
+        username: payload.username
+      }
+      console.log(`Клиент подключился: ${client.id} ${payload.username}`);
+    }
+    catch  {
+      client.disconnect();
+    }
+   
   }
 
   handleDisconnect(client: Socket) {
@@ -46,7 +65,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     const message: Message = {
       id: randomUUID(),
       roomId: payload.roomId,
-      authorId: client.id, // временно: позже — id авторизованного пользователя
+      authorId: client.data.userId.id, // временно: позже — id авторизованного пользователя
       text: payload.text,
       createdAt: new Date().toISOString(),
     };
@@ -54,3 +73,4 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     this.server.to(payload.roomId).emit(WsEvents.MessageNew, message);
   }
 }
+
