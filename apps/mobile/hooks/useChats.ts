@@ -1,4 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { getSocket, connectSocket } from '../lib/socket';
+import { getToken, getUser } from '../lib/auth-storage';
+import {
+  WsEvents,
+  type Message,
+  type SendMessagePayload,
+} from '../lib/ws-events';
 
 export interface ChatPreview {
   id: string;
@@ -17,8 +24,8 @@ export interface ChatMessage {
   id: string;
   text: string;
   time: string;
-  outgoing: boolean; // true = наше сообщение, false = собеседника
-  date?: string;     // "Сегодня", "Вчера" — разделитель
+  outgoing: boolean;
+  date?: string;
 }
 
 const MOCK_CHATS: ChatPreview[] = [
@@ -81,16 +88,6 @@ const MOCK_CHATS: ChatPreview[] = [
   },
 ];
 
-const MOCK_MESSAGES: Record<string, ChatMessage[]> = {
-  '1': [
-    { id: 'm1', text: 'Привет! Как дела с макетами?', time: '14:02', outgoing: false, date: 'Сегодня' },
-    { id: 'm2', text: 'Привет! Почти закончил, осталась пара экранов', time: '14:05', outgoing: true },
-    { id: 'm3', text: 'Супер. Успеем к завтрашнему созвону?', time: '14:06', outgoing: false },
-    { id: 'm4', text: 'Да, к утру всё будет готово', time: '14:20', outgoing: true },
-    { id: 'm5', text: 'Скинула файлы, посмотри пожалуйста', time: '14:32', outgoing: false },
-  ],
-};
-
 export function useChats() {
   const [chats, setChats] = useState<ChatPreview[]>([]);
   const [loading, setLoading] = useState(true);
@@ -108,30 +105,67 @@ export function useChats() {
   return { chats, loading, unreadCount };
 }
 
+function toChatMessage(m: Message, myUserId: string): ChatMessage {
+  const d = new Date(m.createdAt);
+  return {
+    id: m.id,
+    text: m.text,
+    time: `${d.getHours().toString().padStart(2, '0')}:${d
+      .getMinutes()
+      .toString()
+      .padStart(2, '0')}`,
+    outgoing: m.authorId === myUserId,
+  };
+}
+
 export function useChatMessages(chatId: string) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [loading, setLoading] = useState(true);
+  const socketRef = useRef<ReturnType<typeof getSocket>>(null);
 
   useEffect(() => {
-    // TODO: подключить socket.io — слушать событие message:new
-    const t = setTimeout(() => {
-      setMessages(MOCK_MESSAGES[chatId] ?? []);
+    let mounted = true;
+
+    (async () => {
+      const token = await getToken();
+      if (!token) {
+        setLoading(false);
+        return;
+      }
+
+      const me = await getUser<{ id: string }>();
+      const myId = me?.id ?? '';
+
+      const socket = connectSocket(token);
+      socketRef.current = socket;
+
+      socket.emit(WsEvents.RoomJoin, chatId);
+
+      socket.on(WsEvents.MessageNew, (m: Message) => {
+        if (!mounted || m.roomId !== chatId) return;
+        setMessages((prev) => [...prev, toChatMessage(m, myId)]);
+      });
+
       setLoading(false);
-    }, 200);
-    return () => clearTimeout(t);
+    })();
+
+    return () => {
+      mounted = false;
+      if (socketRef.current) {
+        socketRef.current.off(WsEvents.MessageNew);
+        socketRef.current.emit(WsEvents.RoomLeave, chatId);
+      }
+    };
   }, [chatId]);
 
   const sendMessage = (text: string) => {
-    // TODO: заменить на socket.emit('message:send', { roomId, text })
-    const now = new Date();
-    const time = `${now.getHours().toString().padStart(2, '0')}:${now
-      .getMinutes()
-      .toString()
-      .padStart(2, '0')}`;
-    setMessages((prev) => [
-      ...prev,
-      { id: `local-${Date.now()}`, text, time, outgoing: true },
-    ]);
+    const socket = socketRef.current;
+    if (!socket) {
+      console.warn('[chat] socket not connected');
+      return;
+    }
+    const payload: SendMessagePayload = { roomId: chatId, text };
+    socket.emit(WsEvents.MessageSend, payload);
   };
 
   const chat = MOCK_CHATS.find((c) => c.id === chatId);

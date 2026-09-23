@@ -1,26 +1,33 @@
 import { useState } from 'react';
+import { apiRequest } from '../lib/api';
+import { saveToken, saveUser, removeToken } from '../lib/auth-storage';
 
 export interface AuthUser {
   id: string;
   username: string;
-  name: string;
+  createdAt: string;
+}
+
+export interface LoginResponse {
+  accessToken: string;
+  user: AuthUser;
 }
 
 export function useAuth() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const login = async (email: string, password: string) => {
+  const login = async (username: string, password: string) => {
     setLoading(true);
     setError(null);
     try {
-      // TODO: заменить на fetch POST /auth/login
-      await new Promise((r) => setTimeout(r, 600));
-
-      if (!email.includes('@') || password.length < 6) {
-        throw new Error('Неверный email или пароль');
-      }
-      return { id: 'u1', username: email.split('@')[0], name: 'Пользователь' };
+      const res = await apiRequest<LoginResponse>('/auth/login', {
+        method: 'POST',
+        body: { username, password },
+      });
+      await saveToken(res.accessToken);
+      await saveUser(res.user);
+      return res;
     } catch (e: any) {
       setError(e.message ?? 'Ошибка входа');
       throw e;
@@ -29,19 +36,16 @@ export function useAuth() {
     }
   };
 
-  const register = async (
-    email: string,
-    username: string,
-    password: string,
-  ) => {
+  const register = async (username: string, password: string) => {
     setLoading(true);
     setError(null);
     try {
-      // TODO: заменить на fetch POST /auth/register
-      await new Promise((r) => setTimeout(r, 600));
-
-      if (password.length < 6) throw new Error('Пароль от 6 символов');
-      return { id: 'u1', username, name: username };
+      await apiRequest<AuthUser>('/auth/register', {
+        method: 'POST',
+        body: { username, password },
+      });
+      // сразу логинимся
+      return await login(username, password);
     } catch (e: any) {
       setError(e.message ?? 'Ошибка регистрации');
       throw e;
@@ -50,5 +54,9 @@ export function useAuth() {
     }
   };
 
-  return { login, register, loading, error };
+  const logout = async () => {
+    await removeToken();
+  };
+
+  return { login, register, logout, loading, error };
 }

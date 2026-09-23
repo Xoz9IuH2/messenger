@@ -15,16 +15,16 @@ import { useAuth } from '../../hooks/useAuth';
 import { colors } from '../../theme/colors';
 
 export default function LoginScreen() {
-  const [email, setEmail] = useState('');
+  const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const { login, loading, error } = useAuth();
 
   const handleLogin = async () => {
     try {
-      await login(email, password);
+      await login(username, password);
       router.replace('/(tabs)');
     } catch {
-      // ошибка уже в error
+      // ошибка в error
     }
   };
 
@@ -45,12 +45,11 @@ export default function LoginScreen() {
 
           <View style={styles.form}>
             <AuthInput
-              icon="mail-outline"
-              placeholder="Email"
+              icon="person-outline"
+              placeholder="Имя пользователя"
               autoCapitalize="none"
-              keyboardType="email-address"
-              value={email}
-              onChangeText={setEmail}
+              value={username}
+              onChangeText={setUsername}
             />
             <AuthInput
               icon="lock-closed-outline"

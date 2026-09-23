@@ -15,14 +15,13 @@ import { useAuth } from '../../hooks/useAuth';
 import { colors } from '../../theme/colors';
 
 export default function RegisterScreen() {
-  const [email, setEmail] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const { register, loading, error } = useAuth();
 
   const handleRegister = async () => {
     try {
-      await register(email, username, password);
+      await register(username, password);
       router.replace('/(tabs)');
     } catch {
       // ошибка в error
@@ -42,14 +41,6 @@ export default function RegisterScreen() {
           </View>
 
           <View style={styles.form}>
-            <AuthInput
-              icon="mail-outline"
-              placeholder="Email"
-              autoCapitalize="none"
-              keyboardType="email-address"
-              value={email}
-              onChangeText={setEmail}
-            />
             <AuthInput
               icon="person-outline"
               placeholder="Имя пользователя"
