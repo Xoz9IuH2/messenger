@@ -28,9 +28,19 @@ export default function ChatScreen() {
   return (
     <SafeAreaView style={styles.safe} edges={['top']}>
       <View style={styles.header}>
-        <Pressable onPress={() => router.back()} hitSlop={10} style={styles.back}>
-          <Ionicons name="chevron-back" size={26} color={colors.textPrimary} />
-        </Pressable>
+<Pressable
+  onPress={() => {
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace('/(tabs)');
+    }
+  }}
+  hitSlop={10}
+  style={styles.back}
+>
+  <Ionicons name="chevron-back" size={26} color={colors.textPrimary} />
+</Pressable>
 
         <Avatar
           initials={chat?.initials ?? '?'}

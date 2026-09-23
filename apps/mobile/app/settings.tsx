@@ -12,16 +12,32 @@ import { router } from 'expo-router';
 import { SettingToggle } from '../components/SettingToggle';
 import { SettingLink } from '../components/SettingLink';
 import { colors } from '../theme/colors';
+import { useAuth } from '../hooks/useAuth';
 
 export default function SettingsScreen() {
   const [push, setPush] = useState(true);
   const [preview, setPreview] = useState(true);
   const [readReceipts, setReadReceipts] = useState(false);
+  const { logout } = useAuth();
+
+  const handleLogout = async () => {
+    await logout();
+    router.replace('/auth/login');
+  };
 
   return (
     <SafeAreaView style={styles.safe} edges={['top']}>
       <View style={styles.header}>
-        <Pressable onPress={() => router.back()} hitSlop={10}>
+        <Pressable
+          onPress={() => {
+            if (router.canGoBack()) {
+              router.back();
+            } else {
+              router.replace('/(tabs)');
+            }
+          }}
+          hitSlop={10}
+        >
           <Ionicons name="chevron-back" size={26} color={colors.textPrimary} />
         </Pressable>
         <Text style={styles.headerTitle}>Настройки</Text>
@@ -90,7 +106,7 @@ export default function SettingsScreen() {
           />
         </View>
 
-        <Pressable style={styles.logout} onPress={() => router.replace('/auth/login')}>
+        <Pressable style={styles.logout} onPress={handleLogout}>
           <Ionicons name="log-out-outline" size={20} color={colors.danger} />
           <Text style={styles.logoutText}>Выйти из аккаунта</Text>
         </Pressable>

@@ -44,7 +44,6 @@ export function useAuth() {
         method: 'POST',
         body: { username, password },
       });
-      // сразу логинимся
       return await login(username, password);
     } catch (e: any) {
       setError(e.message ?? 'Ошибка регистрации');
