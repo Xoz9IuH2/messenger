@@ -1,5 +1,10 @@
 packages:
   - "apps/*"
   - "packages/*"
+
 allowBuilds:
-  '@nestjs/core': set this to true or false
+  '@nestjs/core': true
+
+overrides:
+  expo-modules-core: "file:C:/Messenger/messenger/expo-modules-core-57.0.18.tgz"
+  hermes-compiler: "file:C:/Messenger/messenger/hermes-compiler-250829098.0.17.tgz"

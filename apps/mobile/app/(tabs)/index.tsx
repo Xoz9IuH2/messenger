@@ -1,0 +1,120 @@
+import { useMemo, useState } from 'react';
+import { View, Text, StyleSheet, FlatList, Pressable } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
+import Animated, {
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+} from 'react-native-reanimated';
+import { SearchBar } from '../../components/SearchBar';
+import { FilterChips } from '../../components/FilterChips';
+import { ChatListItem } from '../../components/ChatListItem';
+import { useChats } from '../../hooks/useChats';
+import { colors, shadows } from '../../theme/colors';
+import { router } from 'expo-router';
+
+const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
+
+export default function ChatsScreen() {
+  const [filter, setFilter] = useState('Все');
+  const [query, setQuery] = useState('');
+  const { chats, unreadCount } = useChats();
+
+  const filtered = useMemo(() => {
+    let list = chats;
+    if (filter === 'Непрочитанные') list = list.filter((c) => c.unread);
+    if (filter === 'Группы') list = list.filter((c) => c.isGroup);
+    if (filter === 'Личные') list = list.filter((c) => !c.isGroup);
+    if (query.trim()) {
+      const q = query.toLowerCase();
+      list = list.filter(
+        (c) =>
+          c.name.toLowerCase().includes(q) ||
+          c.preview.toLowerCase().includes(q),
+      );
+    }
+    return list;
+  }, [chats, filter, query]);
+
+  const fabScale = useSharedValue(1);
+  const fabStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: fabScale.value }],
+  }));
+
+  return (
+    <SafeAreaView style={styles.safe} edges={['top']}>
+      <View style={styles.header}>
+        <View>
+          <Text style={styles.title}>Aurora</Text>
+          <Text style={styles.subtitle}>
+            {unreadCount} непрочитанных чата
+          </Text>
+        </View>
+<Pressable hitSlop={10} onPress={() => router.push('/settings')}>
+  <Ionicons name="settings-outline" size={24} color={colors.textPrimary} />
+</Pressable>
+      </View>
+
+      <View style={styles.searchWrap}>
+        <SearchBar value={query} onChangeText={setQuery} />
+      </View>
+
+      <View style={styles.filtersWrap}>
+        <FilterChips active={filter} onChange={setFilter} />
+      </View>
+
+      <FlatList
+        data={filtered}
+        keyExtractor={(i) => i.id}
+renderItem={({ item, index }) => (
+  <ChatListItem
+    {...item}
+    delay={index * 40}
+    onPress={() => router.push(`/chat/${item.id}`)}
+  />
+)}
+        contentContainerStyle={styles.list}
+        ItemSeparatorComponent={() => <View style={styles.divider} />}
+        showsVerticalScrollIndicator={false}
+      />
+
+      <AnimatedPressable
+        onPressIn={() => (fabScale.value = withSpring(0.9))}
+        onPressOut={() => (fabScale.value = withSpring(1))}
+        style={[styles.fab, fabStyle, shadows.primary]}
+      >
+        <Ionicons name="create-outline" size={24} color="#fff" />
+      </AnimatedPressable>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safe: { flex: 1, backgroundColor: colors.bgWhite },
+  header: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingHorizontal: 20,
+    paddingTop: 8,
+    paddingBottom: 12,
+  },
+  title: { fontSize: 26, fontWeight: '700', color: colors.textPrimary },
+  subtitle: { fontSize: 13, color: colors.textMuted, marginTop: 2 },
+  searchWrap: { paddingHorizontal: 20, paddingBottom: 12 },
+  filtersWrap: { paddingHorizontal: 20, paddingBottom: 8 },
+  list: { paddingHorizontal: 20, paddingBottom: 120 },
+  divider: { height: 1, backgroundColor: colors.borderColor, opacity: 0.6 },
+  fab: {
+    position: 'absolute',
+    right: 20,
+    bottom: 24,
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+});
