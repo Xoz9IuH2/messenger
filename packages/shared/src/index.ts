@@ -10,11 +10,22 @@ export interface User {
   createdAt: string; // ISO-строка
 }
 
+export interface AuthCredentials {
+  username: string;
+  password: string;
+}
+
+export interface AuthResponse {
+  accessToken: string;
+  user: User;
+}
+
 // --- Сообщение ---
 export interface Message {
   id: string;
   roomId: string;
   authorId: string;
+  authorUsername?: string;
   text: string;
   createdAt: string; // ISO-строка
 }

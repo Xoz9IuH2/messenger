@@ -2,37 +2,32 @@ import { FormEvent, useEffect, useRef, useState } from 'react';
 import { io, Socket } from 'socket.io-client';
 import { WsEvents, type Message } from '@messenger/shared';
 import { API_URL } from '../config';
+import { useAuth } from '../lib/auth-context';
 
 const DEFAULT_ROOM = 'general';
 
-function loadName() {
-  return localStorage.getItem('messenger.username') ?? '';
-}
-
 export function ChatPage() {
-  const [username, setUsername] = useState(loadName);
+  const { user, token } = useAuth();
   const [roomId, setRoomId] = useState(DEFAULT_ROOM);
   const [joinedRoom, setJoinedRoom] = useState(DEFAULT_ROOM);
   const [text, setText] = useState('');
   const [messages, setMessages] = useState<Message[]>([]);
   const [connected, setConnected] = useState(false);
-  const [selfId, setSelfId] = useState('');
   const socketRef = useRef<Socket | null>(null);
   const activeRoom = useRef(DEFAULT_ROOM);
   const listRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    const socket = io(API_URL || undefined, { transports: ['websocket'] });
+    const socket = io(API_URL || undefined, {
+      transports: ['websocket'],
+      auth: { token },
+    });
     socketRef.current = socket;
     socket.on('connect', () => {
       setConnected(true);
-      setSelfId(socket.id ?? '');
       socket.emit(WsEvents.RoomJoin, activeRoom.current);
     });
-    socket.on('disconnect', () => {
-      setConnected(false);
-      setSelfId('');
-    });
+    socket.on('disconnect', () => setConnected(false));
     socket.on(WsEvents.MessageNew, (message: Message) => {
       if (message.roomId === activeRoom.current) {
         setMessages((prev) => [...prev.slice(-499), message]);
@@ -42,18 +37,13 @@ export function ChatPage() {
       socket.disconnect();
       socketRef.current = null;
     };
-  }, []);
+  }, [token]);
 
   useEffect(() => {
     listRef.current?.scrollTo({ top: listRef.current.scrollHeight });
   }, [messages]);
 
   const status = connected ? 'онлайн' : 'оффлайн';
-
-  function persistName(value: string) {
-    setUsername(value);
-    localStorage.setItem('messenger.username', value);
-  }
 
   function joinRoom(event: FormEvent) {
     event.preventDefault();
@@ -73,8 +63,7 @@ export function ChatPage() {
     const socket = socketRef.current;
     const payload = text.trim();
     if (!socket?.connected || !payload) return;
-    const prefix = username.trim() ? `${username.trim()}: ` : '';
-    socket.emit(WsEvents.MessageSend, { roomId: joinedRoom, text: `${prefix}${payload}` });
+    socket.emit(WsEvents.MessageSend, { roomId: joinedRoom, text: payload });
     setText('');
   }
 
@@ -90,19 +79,16 @@ export function ChatPage() {
       </header>
 
       <form className="toolbar" onSubmit={joinRoom}>
-        <input
-          value={username}
-          onChange={(e) => persistName(e.target.value)}
-          placeholder="Имя"
-          aria-label="Имя"
-        />
+        <input value={user.username} readOnly aria-label="Имя" />
         <input
           value={roomId}
           onChange={(e) => setRoomId(e.target.value)}
           placeholder="Комната"
           aria-label="Комната"
         />
-        <button type="submit" disabled={!connected}>Войти</button>
+        <button type="submit" disabled={!connected}>
+          Войти
+        </button>
       </form>
 
       <div className="messages" ref={listRef}>
@@ -112,9 +98,9 @@ export function ChatPage() {
           messages.map((message) => (
             <article
               key={message.id}
-              className={message.authorId === selfId ? 'bubble mine' : 'bubble'}
+              className={message.authorId === user.id ? 'bubble mine' : 'bubble'}
             >
-              <div className="bubble-meta">{message.authorId.slice(0, 6)}</div>
+              <div className="bubble-meta">{message.authorUsername ?? message.authorId.slice(0, 6)}</div>
               <div>{message.text}</div>
             </article>
           ))

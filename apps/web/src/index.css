@@ -64,6 +64,8 @@ input {
   background: var(--sidebar);
   border-right: 1px solid var(--line);
   padding: 20px 16px;
+  display: flex;
+  flex-direction: column;
 }
 
 .brand {
@@ -88,6 +90,52 @@ input {
 .nav-link:hover {
   background: #18233a;
   color: var(--text);
+}
+
+.sidebar-user {
+  margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.ghost {
+  background: transparent;
+  color: var(--text);
+  border: 1px solid var(--line);
+}
+
+.auth-screen {
+  min-height: 100%;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+
+.auth-card {
+  width: min(420px, 100%);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.auth-card h1 {
+  margin: 0;
+}
+
+.auth-card p {
+  margin: 0;
+  color: var(--muted);
+}
+
+.auth-switch a {
+  color: var(--accent);
 }
 
 .content,
@@ -226,13 +274,23 @@ input {
     grid-template-rows: auto minmax(0, 1fr);
   }
   .sidebar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
     border-right: 0;
     border-bottom: 1px solid var(--line);
   }
   .nav {
     flex-direction: row;
   }
-  .brand { margin-bottom: 8px; }
+  .brand { margin-bottom: 0; }
+  .sidebar-user {
+    margin-top: 0;
+    margin-left: auto;
+    flex-direction: row;
+    align-items: center;
+  }
   .sidebar, .panel { padding: 12px; }
   .toolbar { grid-template-columns: minmax(0, 1fr) auto; }
   .toolbar input:first-child { grid-column: 1 / -1; }
