@@ -1,11 +1,13 @@
 import { FormEvent, useEffect, useRef, useState } from 'react';
 import { io, Socket } from 'socket.io-client';
 import {
+  Limits,
   RoomType,
   WsEvents,
   type Message,
   type MessagePage,
   type Room,
+  type UserPreview,
   type WsError,
 } from '@messenger/shared';
 import { API_URL } from '../config';
@@ -14,14 +16,15 @@ import { useAuth } from '../lib/auth-context';
 
 function roomLabel(room: Room): string {
   if (room.type === RoomType.General) return room.name ?? 'general';
-  return 'Личка';
+  return room.peer?.username ?? 'Личка';
 }
 
 export function ChatPage() {
   const { user, token } = useAuth();
   const [rooms, setRooms] = useState<Room[]>([]);
   const [activeRoom, setActiveRoom] = useState<Room | null>(null);
-  const [peer, setPeer] = useState('');
+  const [query, setQuery] = useState('');
+  const [hits, setHits] = useState<UserPreview[]>([]);
   const [text, setText] = useState('');
   const [messages, setMessages] = useState<Message[]>([]);
   const [connected, setConnected] = useState(false);
@@ -35,6 +38,7 @@ export function ChatPage() {
     setRooms(list);
     const next =
       list.find((room) => room.id === preferredId) ??
+      list.find((room) => room.id === activeRoomId.current) ??
       list.find((room) => room.type === RoomType.General) ??
       list[0] ??
       null;
@@ -77,6 +81,26 @@ export function ChatPage() {
       if (message.roomId === activeRoomId.current) {
         setMessages((prev) => [...prev.slice(-499), message]);
       }
+      setRooms((prev) => {
+        const next = prev.map((room) =>
+          room.id === message.roomId
+            ? {
+                ...room,
+                lastMessage: {
+                  id: message.id,
+                  text: message.text,
+                  createdAt: message.createdAt,
+                  authorUsername: message.authorUsername,
+                },
+              }
+            : room,
+        );
+        return [...next].sort((a, b) => {
+          const aTime = a.lastMessage?.createdAt ?? a.createdAt;
+          const bTime = b.lastMessage?.createdAt ?? b.createdAt;
+          return new Date(bTime).getTime() - new Date(aTime).getTime();
+        });
+      });
     });
     socket.on(WsEvents.Error, (payload: WsError) => {
       setError(payload.message);
@@ -99,6 +123,22 @@ export function ChatPage() {
     listRef.current?.scrollTo({ top: listRef.current.scrollHeight });
   }, [messages]);
 
+  useEffect(() => {
+    const value = query.trim();
+    if (value.length < Limits.searchMinQuery) {
+      setHits([]);
+      return;
+    }
+    const timer = setTimeout(() => {
+      void apiRequest<UserPreview[]>(`/users?q=${encodeURIComponent(value)}`)
+        .then(setHits)
+        .catch((err: unknown) => {
+          setError(err instanceof Error ? err.message : 'Поиск не удался');
+        });
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [query]);
+
   async function openRoom(room: Room) {
     setError(null);
     const previous = activeRoomId.current;
@@ -109,17 +149,15 @@ export function ChatPage() {
     await loadHistory(room.id);
   }
 
-  async function startDirect(event: FormEvent) {
-    event.preventDefault();
-    const username = peer.trim();
-    if (!username) return;
+  async function startDirect(username: string) {
     setError(null);
     try {
       const room = await apiRequest<Room>('/rooms/direct', {
         method: 'POST',
         body: JSON.stringify({ username }),
       });
-      setPeer('');
+      setQuery('');
+      setHits([]);
       await loadRooms(room.id);
       await openRoom(room);
     } catch (err) {
@@ -142,6 +180,32 @@ export function ChatPage() {
     <section className="panel chat-layout">
       <aside className="room-list">
         <h2>Чаты</h2>
+        <form
+          className="direct-form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const username = query.trim();
+            if (username) void startDirect(username);
+          }}
+        >
+          <input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Найти пользователя"
+            aria-label="Поиск пользователя"
+          />
+          {hits.length > 0 ? (
+            <ul className="search-hits">
+              {hits.map((hit) => (
+                <li key={hit.id}>
+                  <button type="button" onClick={() => void startDirect(hit.username)}>
+                    {hit.username}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </form>
         {rooms.map((room) => (
           <button
             key={room.id}
@@ -149,18 +213,10 @@ export function ChatPage() {
             className={room.id === activeRoom?.id ? 'room-item active' : 'room-item'}
             onClick={() => void openRoom(room)}
           >
-            {roomLabel(room)}
+            <span className="room-name">{roomLabel(room)}</span>
+            <span className="room-preview">{room.lastMessage?.text ?? 'Нет сообщений'}</span>
           </button>
         ))}
-        <form className="direct-form" onSubmit={(event) => void startDirect(event)}>
-          <input
-            value={peer}
-            onChange={(e) => setPeer(e.target.value)}
-            placeholder="Личка: username"
-            aria-label="Username для лички"
-          />
-          <button type="submit">Открыть</button>
-        </form>
       </aside>
 
       <div className="chat-main">
@@ -182,7 +238,7 @@ export function ChatPage() {
                 key={message.id}
                 className={message.authorId === user.id ? 'bubble mine' : 'bubble'}
               >
-                <div className="bubble-meta">{message.authorUsername ?? message.authorId.slice(0, 6)}</div>
+                <div className="bubble-meta">{message.authorUsername || message.authorId.slice(0, 6)}</div>
                 <div>{message.text}</div>
               </article>
             ))

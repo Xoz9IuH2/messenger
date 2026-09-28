@@ -43,9 +43,8 @@ export class RoomsController {
   @Post(':id/members')
   addMember(
     @Param('id', ParseUUIDPipe) id: string,
-    @Body() body: { username: string },
     @CurrentUser() user: AuthUser,
   ): RoomMember {
-    return this.roomsService.addMember(id, user.id, body.username);
+    return this.roomsService.addMember(id, user.id);
   }
 }

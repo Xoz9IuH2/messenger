@@ -103,16 +103,35 @@ try {
   assert.equal(history.status, 200);
   assert.ok(history.data.messages.some((item) => item.id === message.id));
 
+  const roomsAfter = await request('/rooms', { token: alice.accessToken });
+  const generalAfter = roomsAfter.data.find((room) => room.id === general.id);
+  assert.equal(generalAfter.lastMessage.text, 'hello');
+  assert.equal(generalAfter.lastMessage.authorUsername, 'alice');
+
   const direct = await request('/rooms/direct', {
     method: 'POST',
     token: alice.accessToken,
-    body: { username: 'bob' },
+    body: { username: 'BOB' },
   });
   assert.equal(direct.status, 201);
+  assert.equal(direct.data.peer.username, 'bob');
   const forbidden = await request(`/rooms/${direct.data.id}/messages`, { token: carol.accessToken });
   assert.equal(forbidden.status, 403);
+  const addThird = await request(`/rooms/${direct.data.id}/members`, {
+    method: 'POST',
+    token: alice.accessToken,
+    body: { username: 'carol' },
+  });
+  assert.equal(addThird.status, 403);
 
-  console.log('PASS auth, rooms, history and two-client chat');
+  const found = await request('/users?q=bo', { token: alice.accessToken });
+  assert.equal(found.status, 200);
+  assert.ok(found.data.some((item) => item.username === 'bob'));
+  assert.ok(!found.data.some((item) => item.username === 'alice'));
+  const tooShort = await request('/users?q=a', { token: alice.accessToken });
+  assert.equal(tooShort.status, 400);
+
+  console.log('PASS auth, rooms, search, history and two-client chat');
   const response = await fetch(`${url}/crypto/markets`, { signal: AbortSignal.timeout(15000) });
   if (response.status === 503) {
     console.log('Crypto provider unavailable (503); live rates not verified');

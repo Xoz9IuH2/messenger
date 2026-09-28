@@ -30,7 +30,7 @@ export interface Message {
   id: string;
   roomId: string;
   authorId: string;
-  authorUsername?: string;
+  authorUsername: string;
   text: string;
   createdAt: string;
 }
@@ -47,12 +47,31 @@ export const RoomType = {
 
 export type RoomType = (typeof RoomType)[keyof typeof RoomType];
 
+export interface RoomPeer {
+  id: string;
+  username: string;
+}
+
+export interface RoomLastMessage {
+  id: string;
+  text: string;
+  createdAt: string;
+  authorUsername: string;
+}
+
 export interface Room {
   id: string;
   type: RoomType;
   name: string | null;
   createdById: string | null;
   createdAt: string;
+  peer: RoomPeer | null;
+  lastMessage: RoomLastMessage | null;
+}
+
+export interface UserPreview {
+  id: string;
+  username: string;
 }
 
 export const MemberRole = {
@@ -98,6 +117,8 @@ export const Limits = {
   messageMax: 4000,
   historyDefaultLimit: 50,
   historyMaxLimit: 100,
+  searchMinQuery: 2,
+  searchMaxResults: 20,
 } as const;
 
 export interface CryptoCoin {

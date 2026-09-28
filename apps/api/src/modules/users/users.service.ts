@@ -35,4 +35,11 @@ export class UsersService {
     }
     return null;
   }
+
+  search(query: string, excludeUserId: string, limit: number): StoredUser[] {
+    const needle = query.trim().toLowerCase();
+    return [...this.users.values()]
+      .filter((user) => user.id !== excludeUserId && user.usernameKey.includes(needle))
+      .slice(0, limit);
+  }
 }

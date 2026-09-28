@@ -19,6 +19,7 @@ export default defineConfig({
     proxy: {
       '/auth': 'http://127.0.0.1:3000',
       '/rooms': 'http://127.0.0.1:3000',
+      '/users': 'http://127.0.0.1:3000',
       '/crypto/markets': 'http://127.0.0.1:3000',
       '/health': 'http://127.0.0.1:3000',
       '/socket.io': {

@@ -213,6 +213,35 @@ input {
   color: var(--text);
   border: 1px solid var(--line);
   text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.room-name {
+  font-weight: 600;
+}
+
+.room-preview {
+  color: var(--muted);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.search-hits {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.search-hits button {
+  width: 100%;
+  background: #18233a;
+  color: var(--text);
 }
 
 .room-item.active {

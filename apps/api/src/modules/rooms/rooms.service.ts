@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { MemberRole, RoomType, type Room, type RoomMember } from '@messenger/shared';
 import { randomUUID } from 'node:crypto';
+import { MessageIndex } from '../messages/message-index.service.js';
 import { UsersService } from '../users/users.service.js';
 
 interface StoredRoom {
@@ -30,7 +31,10 @@ export class RoomsService implements OnApplicationBootstrap {
   private readonly rooms = new Map<string, StoredRoom>();
   private readonly members: StoredMember[] = [];
 
-  constructor(private readonly users: UsersService) {}
+  constructor(
+    private readonly users: UsersService,
+    private readonly messageIndex: MessageIndex,
+  ) {}
 
   onApplicationBootstrap() {
     this.getOrCreateGeneralRoom();
@@ -40,9 +44,7 @@ export class RoomsService implements OnApplicationBootstrap {
     const existing = [...this.rooms.values()].find(
       (room) => room.type === RoomType.General && !room.deleted,
     );
-    if (existing) {
-      return existing;
-    }
+    if (existing) return existing;
     const room: StoredRoom = {
       id: randomUUID(),
       type: RoomType.General,
@@ -75,8 +77,12 @@ export class RoomsService implements OnApplicationBootstrap {
     const roomIds = this.members.filter((member) => member.userId === userId).map((m) => m.roomId);
     return [...this.rooms.values()]
       .filter((room) => !room.deleted && roomIds.includes(room.id))
-      .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
-      .map(toSharedRoom);
+      .map((room) => this.toSharedRoom(room, userId))
+      .sort((a, b) => {
+        const aTime = a.lastMessage?.createdAt ?? a.createdAt;
+        const bTime = b.lastMessage?.createdAt ?? b.createdAt;
+        return new Date(bTime).getTime() - new Date(aTime).getTime();
+      });
   }
 
   getRoomForMember(roomId: string, userId: string): Room {
@@ -85,7 +91,7 @@ export class RoomsService implements OnApplicationBootstrap {
       throw new NotFoundException('Чат не найден или удалён');
     }
     this.assertMember(roomId, userId);
-    return toSharedRoom(room);
+    return this.toSharedRoom(room, userId);
   }
 
   listMembers(roomId: string, requesterId: string): RoomMember[] {
@@ -113,7 +119,7 @@ export class RoomsService implements OnApplicationBootstrap {
       throw new BadRequestException('Нельзя создать личку с самим собой');
     }
     const existing = this.findDirectRoom(ownerId, peer.id);
-    if (existing) return toSharedRoom(existing);
+    if (existing) return this.toSharedRoom(existing, ownerId);
 
     const room: StoredRoom = {
       id: randomUUID(),
@@ -128,36 +134,47 @@ export class RoomsService implements OnApplicationBootstrap {
       { roomId: room.id, userId: ownerId, role: MemberRole.Owner, joinedAt: new Date() },
       { roomId: room.id, userId: peer.id, role: MemberRole.Member, joinedAt: new Date() },
     );
-    return toSharedRoom(room);
+    return this.toSharedRoom(room, ownerId);
   }
 
-  addMember(roomId: string, actorId: string, targetUsername: string): RoomMember {
+  addMember(roomId: string, actorId: string): RoomMember {
     const room = this.rooms.get(roomId);
     if (!room || room.deleted) {
       throw new NotFoundException('Чат не найден или удалён');
     }
-    const actor = this.assertMember(roomId, actorId);
+    this.assertMember(roomId, actorId);
     if (room.type === RoomType.General) {
       throw new ForbiddenException('В общую комнату добавлять нельзя');
     }
-    if (room.type === RoomType.Private) {
-      throw new ForbiddenException('В личку нельзя добавлять третьего');
-    }
-    if (actor.role !== MemberRole.Owner) {
-      throw new ForbiddenException('Добавлять участников может только владелец чата');
-    }
-    const target = this.users.findByUsername(targetUsername);
-    if (!target) {
-      throw new NotFoundException(`Пользователь ${targetUsername} не найден`);
-    }
-    const member = this.addMemberIfAbsent(room, target.id, MemberRole.Member);
+    throw new ForbiddenException('В личку нельзя добавлять третьего');
+  }
+
+  private toSharedRoom(room: StoredRoom, viewerId: string): Room {
+    const last = this.messageIndex.get(room.id);
     return {
-      roomId: member.roomId,
-      userId: member.userId,
-      username: target.username,
-      role: member.role,
-      joinedAt: member.joinedAt.toISOString(),
+      id: room.id,
+      type: room.type,
+      name: room.name,
+      createdById: room.createdById,
+      createdAt: room.createdAt.toISOString(),
+      peer: this.peerFor(room, viewerId),
+      lastMessage: last
+        ? {
+            id: last.id,
+            text: last.text,
+            createdAt: last.createdAt,
+            authorUsername: last.authorUsername,
+          }
+        : null,
     };
+  }
+
+  private peerFor(room: StoredRoom, viewerId: string): Room['peer'] {
+    if (room.type !== RoomType.Private) return null;
+    const other = this.members.find((member) => member.roomId === room.id && member.userId !== viewerId);
+    if (!other) return null;
+    const user = this.users.findById(other.userId);
+    return user ? { id: user.id, username: user.username } : null;
   }
 
   private findDirectRoom(userId: string, peerId: string): StoredRoom | null {
@@ -179,14 +196,4 @@ export class RoomsService implements OnApplicationBootstrap {
     this.members.push(member);
     return member;
   }
-}
-
-function toSharedRoom(room: StoredRoom): Room {
-  return {
-    id: room.id,
-    type: room.type,
-    name: room.name,
-    createdById: room.createdById,
-    createdAt: room.createdAt.toISOString(),
-  };
 }

@@ -3,6 +3,7 @@ import { Limits, type Message, type MessagePage } from '@messenger/shared';
 import { randomUUID } from 'node:crypto';
 import { RoomsService } from '../rooms/rooms.service.js';
 import { UsersService } from '../users/users.service.js';
+import { MessageIndex } from './message-index.service.js';
 
 interface StoredMessage {
   id: string;
@@ -19,6 +20,7 @@ export class MessagesService {
   constructor(
     private readonly rooms: RoomsService,
     private readonly users: UsersService,
+    private readonly index: MessageIndex,
   ) {}
 
   create(input: { roomId: string; authorId: string; text: string }): Message {
@@ -30,7 +32,9 @@ export class MessagesService {
       createdAt: new Date(),
     };
     this.messages.push(stored);
-    return this.toShared(stored);
+    const shared = this.toShared(stored);
+    this.index.set(shared);
+    return shared;
   }
 
   findByRoom(
@@ -54,7 +58,7 @@ export class MessagesService {
       id: message.id,
       roomId: message.roomId,
       authorId: message.authorId,
-      authorUsername: this.users.findById(message.authorId)?.username,
+      authorUsername: this.users.findById(message.authorId)?.username ?? '',
       text: message.text,
       createdAt: message.createdAt.toISOString(),
     };
