@@ -23,6 +23,7 @@ pnpm-debug.log*
 .idea/
 .DS_Store
 Thumbs.db
+desktop.ini
 
 # Coverage / cache
 coverage/
