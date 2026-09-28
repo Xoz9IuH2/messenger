@@ -1,6 +1,6 @@
 import { FormEvent, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import type { AuthCredentials, AuthResponse, User } from '@messenger/shared';
+import { Limits, type AuthCredentials, type LoginResponse, type User } from '@messenger/shared';
 import { apiRequest } from '../lib/api';
 import { saveSession } from '../lib/session';
 
@@ -22,15 +22,16 @@ export function AuthPage({ mode, onAuthed }: AuthPageProps) {
     setError(null);
     setLoading(true);
     try {
+      const credentials = { username, password } satisfies AuthCredentials;
       if (isRegister) {
         await apiRequest<User>('/auth/register', {
           method: 'POST',
-          body: JSON.stringify({ username, password } satisfies AuthCredentials),
+          body: JSON.stringify(credentials),
         });
       }
-      const session = await apiRequest<AuthResponse>('/auth/login', {
+      const session = await apiRequest<LoginResponse>('/auth/login', {
         method: 'POST',
-        body: JSON.stringify({ username, password } satisfies AuthCredentials),
+        body: JSON.stringify(credentials),
       });
       saveSession(session.accessToken, session.user);
       onAuthed(session.accessToken, session.user);
@@ -50,17 +51,21 @@ export function AuthPage({ mode, onAuthed }: AuthPageProps) {
         <input
           value={username}
           onChange={(e) => setUsername(e.target.value)}
-          placeholder="Имя пользователя"
+          placeholder={`Имя (${Limits.usernameMin}–${Limits.usernameMax} символов)`}
           autoComplete="username"
           aria-label="Имя пользователя"
+          minLength={Limits.usernameMin}
+          maxLength={Limits.usernameMax}
         />
         <input
           type="password"
           value={password}
           onChange={(e) => setPassword(e.target.value)}
-          placeholder="Пароль"
+          placeholder={`Пароль от ${Limits.passwordMin} символов`}
           autoComplete={isRegister ? 'new-password' : 'current-password'}
           aria-label="Пароль"
+          minLength={isRegister ? Limits.passwordMin : 1}
+          maxLength={Limits.passwordMax}
         />
         {error ? <div className="banner error">{error}</div> : null}
         <button type="submit" disabled={loading}>

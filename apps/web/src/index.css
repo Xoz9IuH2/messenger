@@ -180,6 +180,52 @@ input {
   grid-template-columns: 1fr auto;
 }
 
+.chat-layout {
+  display: grid;
+  grid-template-columns: 240px 1fr;
+  gap: 16px;
+  min-height: 0;
+}
+
+.chat-main {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.room-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  overflow: auto;
+}
+
+.room-list h2 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.room-item {
+  background: #0b1220;
+  color: var(--text);
+  border: 1px solid var(--line);
+  text-align: left;
+}
+
+.room-item.active {
+  background: #18233a;
+  border-color: var(--accent);
+}
+
+.direct-form {
+  display: grid;
+  gap: 8px;
+  margin-top: auto;
+}
+
 .messages {
   flex: 1;
   overflow: auto;
@@ -295,6 +341,7 @@ input {
   .toolbar { grid-template-columns: minmax(0, 1fr) auto; }
   .toolbar input:first-child { grid-column: 1 / -1; }
   .composer { grid-template-columns: minmax(0, 1fr) auto; }
+  .chat-layout { grid-template-columns: 1fr; }
   input { min-width: 0; }
   .bubble { max-width: 90%; }
 }
