@@ -6,7 +6,8 @@ async function bootstrap() {
   // Разрешаем запросы с фронтенда (в проде заменить на конкретный origin)
   app.enableCors({ origin: true });
   const port = Number(process.env.PORT ?? 3000);
-  await app.listen(port, '0.0.0.0');
-  console.log(`API запущен на http://127.0.0.1:${port}`);
+  const host = process.env.HOST ?? '127.0.0.1';
+  await app.listen(port, host);
+  console.log(`API запущен на http://${host}:${port}`);
 }
 bootstrap();
