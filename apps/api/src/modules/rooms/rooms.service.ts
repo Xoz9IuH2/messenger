@@ -150,29 +150,26 @@ export class RoomsService implements OnApplicationBootstrap {
 
   // --- Добавление и удаление участников ---
 
+  /**
+   * Добавление участников. Групповых чатов пока нет, поэтому любой вызов
+   * отклоняется: в общую комнату попадают все при регистрации, а личка
+   * только для двоих. Отвечаем 403, а не 404: чат существует, но правило запрещает.
+   */
   async addMember(roomId: string, actorId: string, targetUsername: string): Promise<RoomMember> {
     const room = await this.rooms.findOneBy({ id: roomId });
     if (!room) {
       throw new NotFoundException('Чат не найден или удалён');
     }
-    const actor = await this.assertMember(roomId, actorId);
+    await this.assertMember(roomId, actorId);
 
     if (room.type === RoomType.General) {
       throw new ForbiddenException(
         'В общую комнату добавлять нельзя: туда попадают все при регистрации',
       );
     }
-    if (actor.role !== MemberRole.Owner) {
-      throw new ForbiddenException('Добавлять участников может только владелец чата');
-    }
-
-    const target = await this.users.findByUsername(targetUsername);
-    if (!target) {
-      throw new NotFoundException(`Пользователь ${targetUsername} не найден`);
-    }
-
-    const member = await this.addMemberIfAbsent(room, target.id, MemberRole.Member);
-    return toSharedMember(member, target.username);
+    throw new ForbiddenException(
+      `Личка только для двоих: добавить ${targetUsername} третьим нельзя, групповых чатов пока нет`,
+    );
   }
 
   /**

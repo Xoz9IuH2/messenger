@@ -2,6 +2,7 @@
 import js from '@eslint/js';
 import tseslint from 'typescript-eslint';
 import prettier from 'eslint-config-prettier';
+import globals from 'globals';
 
 export default tseslint.config(
   {
@@ -9,21 +10,11 @@ export default tseslint.config(
   },
   js.configs.recommended,
   {
-    // Скрипты (.mjs) выполняются в Node, поэтому им нужны node-глобалы.
+    // Скрипты (.mjs) из apps/api/scripts выполняются в Node: console, process,
+    // fetch и таймеры — глобалы окружения, а не опечатки.
     files: ['**/*.mjs'],
     languageOptions: {
-      globals: {
-        process: 'readonly',
-        console: 'readonly',
-        setTimeout: 'readonly',
-        clearTimeout: 'readonly',
-        setInterval: 'readonly',
-        clearInterval: 'readonly',
-        Buffer: 'readonly',
-        __dirname: 'readonly',
-        __filename: 'readonly',
-        URL: 'readonly',
-      },
+      globals: globals.node,
     },
   },
   ...tseslint.configs.recommended,

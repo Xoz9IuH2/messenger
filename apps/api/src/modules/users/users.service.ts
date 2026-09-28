@@ -3,6 +3,11 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 import { User } from './user.entity.js';
 
+/** Имя для сравнения: как ввёл — хранится, для сравнения — всегда нижний регистр. */
+export function toUsernameLower(username: string): string {
+  return username.trim().toLowerCase();
+}
+
 @Injectable()
 export class UsersService {
   constructor(
@@ -11,12 +16,17 @@ export class UsersService {
   ) {}
 
   async createUser(username: string, passwordHash: string): Promise<User> {
-    const user = this.userRepository.create({ username, passwordHash });
+    const user = this.userRepository.create({
+      username: username.trim(),
+      usernameLower: toUsernameLower(username),
+      passwordHash,
+    });
     return this.userRepository.save(user);
   }
 
+  /** Поиск без учёта регистра: и `Alice`, и `alice` найдут одного человека. */
   async findByUsername(username: string): Promise<User | null> {
-    return this.userRepository.findOneBy({ username });
+    return this.userRepository.findOneBy({ usernameLower: toUsernameLower(username) });
   }
 
   async findById(id: string): Promise<User | null> {
@@ -28,6 +38,8 @@ export class UsersService {
     if (usernames.length === 0) {
       return [];
     }
-    return this.userRepository.findBy({ username: In(usernames) });
+    return this.userRepository.findBy({
+      usernameLower: In(usernames.map(toUsernameLower)),
+    });
   }
 }

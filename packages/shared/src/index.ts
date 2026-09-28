@@ -21,6 +21,8 @@ export interface Message {
   id: string;
   roomId: string;
   authorId: string;
+  /** Username автора в том виде, как он его ввёл при регистрации. */
+  authorUsername: string;
   text: string;
   createdAt: string; // ISO-строка
 }

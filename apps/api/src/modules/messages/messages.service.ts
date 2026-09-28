@@ -26,7 +26,12 @@ export class MessagesService {
       text: input.text,
     });
     const saved = await this.messages.save(message);
-    return toSharedMessage(saved);
+    // Подгружаем автора, чтобы в ответе был не только id, но и username.
+    const withAuthor = await this.messages.findOne({
+      where: { id: saved.id },
+      relations: { author: true },
+    });
+    return toSharedMessage(withAuthor ?? saved);
   }
 
   /**
@@ -44,6 +49,7 @@ export class MessagesService {
     // limit + 1, чтобы понять, есть ли ещё более старые сообщения.
     const query = this.messages
       .createQueryBuilder('message')
+      .leftJoinAndSelect('message.author', 'author')
       .where('message.roomId = :roomId', { roomId })
       .orderBy('message.createdAt', 'DESC')
       .limit(options.limit + 1);
@@ -76,8 +82,11 @@ export class MessagesService {
       }
     }
 
-    await this.messages.softDelete({ id: messageId });
+    // Порядок важен: сначала пишем, кто удалил, и только потом прячем строку.
+    // Обратный порядок обновляет уже скрытую строку, и TypeORM такие
+    // update'ы часто молча пропускает — deletedById остаётся пустым.
     await this.messages.update({ id: messageId }, { deletedById: actorId });
+    await this.messages.softDelete({ id: messageId });
   }
 }
 
@@ -86,6 +95,7 @@ function toSharedMessage(message: Message): SharedMessage {
     id: message.id,
     roomId: message.roomId,
     authorId: message.authorId,
+    authorUsername: message.author?.username ?? '',
     text: message.text,
     createdAt: message.createdAt.toISOString(),
   };
