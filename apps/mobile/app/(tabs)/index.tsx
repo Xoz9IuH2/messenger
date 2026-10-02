@@ -1,5 +1,12 @@
 import { useMemo, useState } from 'react';
-import { View, Text, StyleSheet, FlatList, Pressable } from 'react-native';
+import {
+  View,
+  Text,
+  StyleSheet,
+  FlatList,
+  Pressable,
+  ActivityIndicator,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import Animated, {
@@ -19,7 +26,7 @@ const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 export default function ChatsScreen() {
   const [filter, setFilter] = useState('Все');
   const [query, setQuery] = useState('');
-  const { chats, unreadCount } = useChats();
+  const { chats, loading, error, unreadCount } = useChats();
 
   const filtered = useMemo(() => {
     let list = chats;
@@ -48,12 +55,20 @@ export default function ChatsScreen() {
         <View>
           <Text style={styles.title}>Aurora</Text>
           <Text style={styles.subtitle}>
-            {unreadCount} непрочитанных чата
+            {loading
+              ? 'загрузка…'
+              : error
+              ? error
+              : `${unreadCount} непрочитанных чата`}
           </Text>
         </View>
-<Pressable hitSlop={10} onPress={() => router.push('/settings')}>
-  <Ionicons name="settings-outline" size={24} color={colors.textPrimary} />
-</Pressable>
+        <Pressable hitSlop={10} onPress={() => router.push('/settings')}>
+          <Ionicons
+            name="settings-outline"
+            size={24}
+            color={colors.textPrimary}
+          />
+        </Pressable>
       </View>
 
       <View style={styles.searchWrap}>
@@ -64,20 +79,40 @@ export default function ChatsScreen() {
         <FilterChips active={filter} onChange={setFilter} />
       </View>
 
-      <FlatList
-        data={filtered}
-        keyExtractor={(i) => i.id}
-renderItem={({ item, index }) => (
-  <ChatListItem
-    {...item}
-    delay={index * 40}
-    onPress={() => router.push(`/chat/${item.id}`)}
-  />
-)}
-        contentContainerStyle={styles.list}
-        ItemSeparatorComponent={() => <View style={styles.divider} />}
-        showsVerticalScrollIndicator={false}
-      />
+      {loading ? (
+        <View style={styles.center}>
+          <ActivityIndicator color={colors.primary} />
+        </View>
+      ) : error ? (
+        <View style={styles.center}>
+          <Ionicons
+            name="cloud-offline-outline"
+            size={44}
+            color={colors.textMuted}
+          />
+          <Text style={styles.errorText}>{error}</Text>
+        </View>
+      ) : (
+        <FlatList
+          data={filtered}
+          keyExtractor={(i) => i.id}
+          renderItem={({ item, index }) => (
+            <ChatListItem
+              {...item}
+              delay={index * 40}
+              onPress={() => router.push(`/chat/${item.id}`)}
+            />
+          )}
+          contentContainerStyle={styles.list}
+          ItemSeparatorComponent={() => <View style={styles.divider} />}
+          showsVerticalScrollIndicator={false}
+          ListEmptyComponent={
+            <View style={styles.center}>
+              <Text style={styles.emptyText}>Пока нет чатов</Text>
+            </View>
+          }
+        />
+      )}
 
       <AnimatedPressable
         onPressIn={() => (fabScale.value = withSpring(0.9))}
@@ -106,6 +141,19 @@ const styles = StyleSheet.create({
   filtersWrap: { paddingHorizontal: 20, paddingBottom: 8 },
   list: { paddingHorizontal: 20, paddingBottom: 120 },
   divider: { height: 1, backgroundColor: colors.borderColor, opacity: 0.6 },
+  center: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 24,
+    gap: 12,
+  },
+  errorText: {
+    fontSize: 15,
+    color: colors.textMuted,
+    textAlign: 'center',
+  },
+  emptyText: { fontSize: 14, color: colors.textMuted },
   fab: {
     position: 'absolute',
     right: 20,

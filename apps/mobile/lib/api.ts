@@ -27,12 +27,25 @@ export async function apiRequest<T>(
   });
 
   const text = await res.text();
-  const data = text ? JSON.parse(text) : null;
+  let data: any = null;
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    // не JSON — оставим null
+  }
 
   if (!res.ok) {
-    const message =
-      (data && (data.message || data.error)) ||
-      `Ошибка ${res.status}: ${res.statusText}`;
+    let message = `Ошибка ${res.status}`;
+    if (data) {
+      if (Array.isArray(data.message)) {
+        // class-validator возвращает массив сообщений
+        message = data.message.join('; ');
+      } else if (typeof data.message === 'string') {
+        message = data.message;
+      } else if (typeof data.error === 'string') {
+        message = data.error;
+      }
+    }
     throw new Error(message);
   }
 

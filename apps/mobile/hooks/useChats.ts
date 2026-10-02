@@ -1,11 +1,15 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { apiRequest } from '../lib/api';
 import { getSocket, connectSocket } from '../lib/socket';
 import { getToken, getUser } from '../lib/auth-storage';
 import {
   WsEvents,
   type Message,
+  type MessagePage,
+  type Room,
   type SendMessagePayload,
-} from '../lib/ws-events';
+  type WsError,
+} from '@messenger/shared';
 
 export interface ChatPreview {
   id: string;
@@ -28,131 +32,142 @@ export interface ChatMessage {
   date?: string;
 }
 
-const MOCK_CHATS: ChatPreview[] = [
-  {
-    id: '1',
-    initials: 'АС',
-    name: 'Анна Соколова',
-    preview: 'Скинула файлы, посмотри пожалуйста',
-    time: '14:32',
-    unread: 3,
-    online: true,
-  },
-  {
-    id: '2',
-    initials: 'КП',
-    name: 'Команда · Продукт',
-    preview: 'Максим: релиз переносим на пятницу',
-    time: '13:07',
-    unread: 12,
-    isGroup: true,
-  },
-  {
-    id: '3',
-    initials: 'ДО',
-    name: 'Дмитрий Орлов',
-    preview: 'Перевёл 0.5 ETH, проверь кошелёк',
-    time: '11:48',
-    online: true,
-  },
-  {
-    id: '4',
-    initials: 'Л',
-    name: 'Лена',
-    preview: 'Ты сегодня свободен вечером?',
-    time: '09:21',
-  },
-  {
-    id: '5',
-    initials: 'CS',
-    name: 'Crypto Signals',
-    preview: 'BTC пробил уровень сопротивления',
-    time: 'Вчера',
-    muted: true,
-    isGroup: true,
-  },
-  {
-    id: '6',
-    initials: 'М',
-    name: 'Мама',
-    preview: 'Позвони как освободишься',
-    time: 'Вчера',
-    unread: 1,
-  },
-  {
-    id: '7',
-    initials: 'П',
-    name: 'Поддержка',
-    preview: 'Ваше обращение закрыто',
-    time: 'Пн',
-  },
-];
+/** Room (сервер) → ChatPreview (UI). */
+function roomToPreview(room: Room): ChatPreview {
+  const isPrivate = room.type === 'private';
+  const name = room.name ?? (isPrivate ? 'Личка' : 'Чат');
+  const initials = name
+    .split(' ')
+    .map((w) => w[0])
+    .filter(Boolean)
+    .slice(0, 2)
+    .join('')
+    .toUpperCase();
 
-export function useChats() {
-  const [chats, setChats] = useState<ChatPreview[]>([]);
-  const [loading, setLoading] = useState(true);
+  return {
+    id: room.id,
+    initials: initials || '?',
+    name,
+    preview: '', // ждём lastMessage
+    time: '',
+    isGroup: !isPrivate,
+  };
+}
 
-  useEffect(() => {
-    const t = setTimeout(() => {
-      setChats(MOCK_CHATS);
-      setLoading(false);
-    }, 200);
-    return () => clearTimeout(t);
-  }, []);
-
-  const unreadCount = chats.filter((c) => c.unread).length;
-
-  return { chats, loading, unreadCount };
+function formatTime(iso: string): string {
+  const d = new Date(iso);
+  return `${d.getHours().toString().padStart(2, '0')}:${d
+    .getMinutes()
+    .toString()
+    .padStart(2, '0')}`;
 }
 
 function toChatMessage(m: Message, myUserId: string): ChatMessage {
-  const d = new Date(m.createdAt);
   return {
     id: m.id,
     text: m.text,
-    time: `${d.getHours().toString().padStart(2, '0')}:${d
-      .getMinutes()
-      .toString()
-      .padStart(2, '0')}`,
+    time: formatTime(m.createdAt),
     outgoing: m.authorId === myUserId,
   };
 }
 
+// --- Список чатов ---
+
+export function useChats() {
+  const [chats, setChats] = useState<ChatPreview[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const token = await getToken();
+      if (!token) {
+        setChats([]);
+        setError('Нужно войти');
+        return;
+      }
+      const rooms = await apiRequest<Room[]>('/rooms', { token });
+      setChats(rooms.map(roomToPreview));
+    } catch (e: any) {
+      setError(e.message ?? 'Не удалось загрузить чаты');
+      setChats([]);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const unreadCount = chats.filter((c) => c.unread).length;
+
+  return { chats, loading, error, unreadCount, reload: load };
+}
+
+// --- Открытый чат: история + сокет ---
+
 export function useChatMessages(chatId: string) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [chat, setChat] = useState<Room | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const socketRef = useRef<ReturnType<typeof getSocket>>(null);
 
   useEffect(() => {
     let mounted = true;
 
     (async () => {
-      const token = await getToken();
-      if (!token) {
-        setLoading(false);
-        return;
+      setLoading(true);
+      setError(null);
+      try {
+        const token = await getToken();
+        if (!token) throw new Error('Нужно войти');
+
+        const me = await getUser<{ id: string }>();
+        const myId = me?.id ?? '';
+
+        // 1. Метаданные комнаты (403, если не участник)
+        const room = await apiRequest<Room>(`/rooms/${chatId}`, { token });
+        if (!mounted) return;
+        setChat(room);
+
+        // 2. История с сервера — источник правды
+        const page = await apiRequest<MessagePage>(
+          `/rooms/${chatId}/messages?limit=50`,
+          { token },
+        );
+        if (!mounted) return;
+        setMessages(page.messages.map((m) => toChatMessage(m, myId)));
+
+        // 3. Сокет для новых сообщений
+        const socket = connectSocket(token);
+        socketRef.current = socket;
+        socket.emit(WsEvents.RoomJoin, chatId);
+
+        socket.on(WsEvents.MessageNew, (m: Message) => {
+          if (!mounted || m.roomId !== chatId) return;
+          setMessages((prev) => [...prev, toChatMessage(m, myId)]);
+        });
+
+        socket.on(WsEvents.Error, (err: WsError) => {
+          if (!mounted) return;
+          setError(err.message);
+        });
+      } catch (e: any) {
+        if (mounted) setError(e.message ?? 'Не удалось открыть чат');
+      } finally {
+        if (mounted) setLoading(false);
       }
-
-      const me = await getUser<{ id: string }>();
-      const myId = me?.id ?? '';
-
-      const socket = connectSocket(token);
-      socketRef.current = socket;
-
-      socket.emit(WsEvents.RoomJoin, chatId);
-
-      socket.on(WsEvents.MessageNew, (m: Message) => {
-        if (!mounted || m.roomId !== chatId) return;
-        setMessages((prev) => [...prev, toChatMessage(m, myId)]);
-      });
-
-      setLoading(false);
     })();
 
     return () => {
       mounted = false;
       if (socketRef.current) {
         socketRef.current.off(WsEvents.MessageNew);
+        socketRef.current.off(WsEvents.Error);
         socketRef.current.emit(WsEvents.RoomLeave, chatId);
       }
     };
@@ -168,7 +183,5 @@ export function useChatMessages(chatId: string) {
     socket.emit(WsEvents.MessageSend, payload);
   };
 
-  const chat = MOCK_CHATS.find((c) => c.id === chatId);
-
-  return { messages, chat, loading, sendMessage };
+  return { messages, chat, loading, error, sendMessage };
 }
