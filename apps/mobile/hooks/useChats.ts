@@ -29,6 +29,7 @@ export interface ChatMessage {
   text: string;
   time: string;
   outgoing: boolean;
+  authorUsername: string;
   date?: string;
 }
 
@@ -68,6 +69,7 @@ function toChatMessage(m: Message, myUserId: string): ChatMessage {
     text: m.text,
     time: formatTime(m.createdAt),
     outgoing: m.authorId === myUserId,
+    authorUsername: m.authorUsername,
   };
 }
 

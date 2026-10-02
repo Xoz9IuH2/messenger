@@ -93,6 +93,7 @@ export default function ChatScreen() {
               text={item.text}
               time={item.time}
               outgoing={item.outgoing}
+              authorUsername={item.authorUsername}
             />
           )}
           contentContainerStyle={styles.list}

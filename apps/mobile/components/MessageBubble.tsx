@@ -1,23 +1,35 @@
 import { StyleSheet, Text, View } from 'react-native';
-import Animated, { FadeIn, FadeInDown } from 'react-native-reanimated';
+import Animated, { FadeInDown } from 'react-native-reanimated';
 import { colors } from '../theme/colors';
 
 interface Props {
   text: string;
   time: string;
   outgoing: boolean;
+  authorUsername?: string;
 }
 
-export function MessageBubble({ text, time, outgoing }: Props) {
+export function MessageBubble({
+  text,
+  time,
+  outgoing,
+  authorUsername,
+}: Props) {
+  const showAuthor = !outgoing && !!authorUsername;
+
   return (
     <Animated.View
       entering={FadeInDown.duration(220)}
-      style={[
-        styles.wrap,
-        outgoing ? styles.outWrap : styles.inWrap,
-      ]}
+      style={[styles.wrap, outgoing ? styles.outWrap : styles.inWrap]}
     >
-      <View style={[styles.bubble, outgoing ? styles.outBubble : styles.inBubble]}>
+      {showAuthor && (
+        <Text style={styles.author} numberOfLines={1}>
+          @{authorUsername}
+        </Text>
+      )}
+      <View
+        style={[styles.bubble, outgoing ? styles.outBubble : styles.inBubble]}
+      >
         <Text style={[styles.text, outgoing ? styles.outText : styles.inText]}>
           {text}
         </Text>
@@ -36,6 +48,14 @@ const styles = StyleSheet.create({
   },
   inWrap: { alignSelf: 'flex-start' },
   outWrap: { alignSelf: 'flex-end' },
+
+  author: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: colors.primary,
+    marginLeft: 12,
+    marginBottom: 2,
+  },
 
   bubble: {
     paddingHorizontal: 12,

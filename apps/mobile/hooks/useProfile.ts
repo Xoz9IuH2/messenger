@@ -1,24 +1,15 @@
 import { useEffect, useState } from 'react';
+import { getUser } from '../lib/auth-storage';
+import type { AuthUser } from '@messenger/shared';
 
 export interface ProfileData {
-  initials: string;
-  name: string;
+  id: string;
   username: string;
-  bio: string;
-  walletBalanceUsd: number;
-  walletAssetsCount: number;
-  favoritesCount: number;
+  /** "@username" с собакой — для красивого отображения */
+  displayUsername: string;
+  initials: string;
+  createdAt: string;
 }
-
-const MOCK: ProfileData = {
-  initials: 'КВ',
-  name: 'Кирилл Ветров',
-  username: '@kirill',
-  bio: 'Продуктовый дизайнер. Люблю кофе и ончейн.',
-  walletBalanceUsd: 27072.8,
-  walletAssetsCount: 4,
-  favoritesCount: 12,
-};
 
 export type AvatarTheme = 'amethyst' | 'lavender' | 'night' | 'sky';
 
@@ -33,17 +24,37 @@ export const AVATAR_THEMES: {
   { id: 'sky', label: 'Сияние', color: '#c4b5fd' },
 ];
 
+/** Первые 1–2 буквы username как инициалы для аватара. */
+function toInitials(username: string): string {
+  const parts = username.split(/[\s_.-]+/).filter(Boolean);
+  if (parts.length === 0) return '?';
+  if (parts.length === 1) {
+    return parts[0].slice(0, 2).toUpperCase();
+  }
+  return (parts[0][0] + parts[1][0]).toUpperCase();
+}
+
 export function useProfile() {
   const [data, setData] = useState<ProfileData | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    // TODO: заменить на fetch('/api/me')
-    const t = setTimeout(() => {
-      setData(MOCK);
+    (async () => {
+      const user = await getUser<AuthUser>();
+      if (!user) {
+        setData(null);
+        setLoading(false);
+        return;
+      }
+      setData({
+        id: user.id,
+        username: user.username,
+        displayUsername: `@${user.username}`,
+        initials: toInitials(user.username),
+        createdAt: user.createdAt,
+      });
       setLoading(false);
-    }, 200);
-    return () => clearTimeout(t);
+    })();
   }, []);
 
   return { data, loading };

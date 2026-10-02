@@ -1,17 +1,8 @@
 import { useState } from 'react';
+import { router } from 'expo-router';
 import { apiRequest } from '../lib/api';
 import { saveToken, saveUser, removeToken } from '../lib/auth-storage';
-
-export interface AuthUser {
-  id: string;
-  username: string;
-  createdAt: string;
-}
-
-export interface LoginResponse {
-  accessToken: string;
-  user: AuthUser;
-}
+import type { LoginResponse, AuthUser } from '@messenger/shared';
 
 export function useAuth() {
   const [loading, setLoading] = useState(false);
@@ -55,6 +46,7 @@ export function useAuth() {
 
   const logout = async () => {
     await removeToken();
+    router.replace('/auth/login');
   };
 
   return { login, register, logout, loading, error };
