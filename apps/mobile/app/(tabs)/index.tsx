@@ -17,15 +17,18 @@ import Animated, {
 import { SearchBar } from '../../components/SearchBar';
 import { FilterChips } from '../../components/FilterChips';
 import { ChatListItem } from '../../components/ChatListItem';
+import { NewDirectChatModal } from '../../components/NewDirectChatModal';
 import { useChats } from '../../hooks/useChats';
 import { colors, shadows } from '../../theme/colors';
 import { router } from 'expo-router';
+import type { Room } from '@messenger/shared';
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
 export default function ChatsScreen() {
   const [filter, setFilter] = useState('Все');
   const [query, setQuery] = useState('');
+  const [modalVisible, setModalVisible] = useState(false);
   const { chats, loading, error, unreadCount } = useChats();
 
   const filtered = useMemo(() => {
@@ -48,6 +51,11 @@ export default function ChatsScreen() {
   const fabStyle = useAnimatedStyle(() => ({
     transform: [{ scale: fabScale.value }],
   }));
+
+  const handleRoomCreated = (room: Room) => {
+    setModalVisible(false);
+    router.push(`/chat/${room.id}`);
+  };
 
   return (
     <SafeAreaView style={styles.safe} edges={['top']}>
@@ -117,10 +125,17 @@ export default function ChatsScreen() {
       <AnimatedPressable
         onPressIn={() => (fabScale.value = withSpring(0.9))}
         onPressOut={() => (fabScale.value = withSpring(1))}
+        onPress={() => setModalVisible(true)}
         style={[styles.fab, fabStyle, shadows.primary]}
       >
         <Ionicons name="create-outline" size={24} color="#fff" />
       </AnimatedPressable>
+
+      <NewDirectChatModal
+        visible={modalVisible}
+        onClose={() => setModalVisible(false)}
+        onCreated={handleRoomCreated}
+      />
     </SafeAreaView>
   );
 }
