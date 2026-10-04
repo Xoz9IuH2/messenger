@@ -6,11 +6,28 @@ import {
   OnApplicationBootstrap,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { MemberRole, RoomType, type Room, type RoomMember } from '@messenger/shared';
+import {
+  MemberRole,
+  RoomType,
+  type Room,
+  type RoomLastMessage,
+  type RoomMember,
+  type RoomPeer,
+} from '@messenger/shared';
 import { In, Repository } from 'typeorm';
+import { Message } from '../messages/message.entity.js';
 import { UsersService } from '../users/users.service.js';
 import { RoomMember as RoomMemberEntity } from './room-member.entity.js';
 import { Room as RoomEntity } from './room.entity.js';
+
+/** Строка, которую отдаёт getRawMany() для последнего сообщения. */
+interface LastMessageRow {
+  id: string;
+  roomId: string;
+  text: string;
+  createdAt: Date;
+  authorUsername: string;
+}
 
 @Injectable()
 export class RoomsService implements OnApplicationBootstrap {
@@ -19,6 +36,10 @@ export class RoomsService implements OnApplicationBootstrap {
     private readonly rooms: Repository<RoomEntity>,
     @InjectRepository(RoomMemberEntity)
     private readonly members: Repository<RoomMemberEntity>,
+    // Репозиторий сообщений берём напрямую, а не через MessagesService:
+    // тот сам на этом сервисе и зависит, получился бы цикл.
+    @InjectRepository(Message)
+    private readonly messages: Repository<Message>,
     private readonly users: UsersService,
   ) {}
 
@@ -66,6 +87,11 @@ export class RoomsService implements OnApplicationBootstrap {
 
   // --- Списки и выборки ---
 
+  /**
+   * Список чатов для UI: мои комнаты + собеседник по личке + последнее
+   * сообщение. Порядок: чаты с более новым последним сообщением выше,
+   * пустые — внизу, от новых к старым.
+   */
   async listForUser(userId: string): Promise<Room[]> {
     const myMembers = await this.members.findBy({ userId });
     if (myMembers.length === 0) {
@@ -73,9 +99,88 @@ export class RoomsService implements OnApplicationBootstrap {
     }
     const rooms = await this.rooms.find({
       where: { id: In(myMembers.map((member) => member.roomId)) },
-      order: { createdAt: 'ASC' },
     });
-    return rooms.map(toSharedRoom);
+    return (await this.toClientRooms(rooms, userId)).sort(compareRooms);
+  }
+
+  /** Дополняет комнаты данными для отрисовки списка: peer и lastMessage. */
+  private async toClientRooms(rooms: RoomEntity[], userId: string): Promise<Room[]> {
+    if (rooms.length === 0) {
+      return [];
+    }
+    const roomIds = rooms.map((room) => room.id);
+    const privateIds = rooms
+      .filter((room) => room.type === RoomType.Private)
+      .map((room) => room.id);
+
+    const [peers, lastMessages] = await Promise.all([
+      this.peersByRoom(privateIds, userId),
+      this.lastMessagesByRoom(roomIds),
+    ]);
+
+    return rooms.map((room) =>
+      toSharedRoom(room, peers.get(room.id) ?? null, lastMessages.get(room.id) ?? null),
+    );
+  }
+
+  /** Кто собеседник в каждой личке: любой участник, кроме меня самого. */
+  private async peersByRoom(roomIds: string[], userId: string): Promise<Map<string, RoomPeer>> {
+    const peers = new Map<string, RoomPeer>();
+    if (roomIds.length === 0) {
+      return peers;
+    }
+
+    const members = await this.members.find({
+      where: { roomId: In(roomIds) },
+      relations: { user: true },
+    });
+
+    for (const member of members) {
+      if (member.userId === userId || peers.has(member.roomId)) {
+        continue;
+      }
+      // Личка сейчас только для двоих, поэтому «первый не я» — это и есть собеседник.
+      peers.set(member.roomId, {
+        id: member.userId,
+        username: member.user.username,
+      });
+    }
+    return peers;
+  }
+
+  /**
+   * Последнее видимое сообщение по каждому чату — одним запросом.
+   * DISTINCT ON (roomId) оставляет самую свежую строку на каждый чат.
+   */
+  private async lastMessagesByRoom(roomIds: string[]): Promise<Map<string, RoomLastMessage>> {
+    const result = new Map<string, RoomLastMessage>();
+    if (roomIds.length === 0) {
+      return result;
+    }
+
+    const rows = await this.messages
+      .createQueryBuilder('message')
+      .leftJoin('users', 'author', 'author.id = message."authorId"')
+      .select(
+        'DISTINCT ON (message."roomId") message."id", message."roomId", message."text", message."createdAt", author."username" AS "authorUsername"',
+      )
+      .where('message."roomId" IN (:...roomIds)', { roomIds })
+      // TypeORM сам добавляет "deletedAt IS NULL"; пишем явно, чтобы это
+      // не было тайной и не отвалилось при смене настроек репозитория.
+      .andWhere('message."deletedAt" IS NULL')
+      .orderBy('message."roomId"', 'ASC')
+      .addOrderBy('message."createdAt"', 'DESC')
+      .getRawMany<LastMessageRow>();
+
+    for (const row of rows) {
+      result.set(row.roomId, {
+        id: row.id,
+        text: row.text,
+        createdAt: row.createdAt.toISOString(),
+        authorUsername: row.authorUsername,
+      });
+    }
+    return result;
   }
 
   async getRoomForMember(roomId: string, userId: string): Promise<Room> {
@@ -84,7 +189,9 @@ export class RoomsService implements OnApplicationBootstrap {
       throw new NotFoundException('Чат не найден или удалён');
     }
     await this.assertMember(roomId, userId);
-    return toSharedRoom(room);
+    // Формат тот же, что и в списке: с peer и lastMessage.
+    const [clientRoom] = await this.toClientRooms([room], userId);
+    return clientRoom;
   }
 
   async listMembers(roomId: string, requesterId: string): Promise<RoomMember[]> {
@@ -111,7 +218,8 @@ export class RoomsService implements OnApplicationBootstrap {
 
     const existing = await this.findDirectRoom(ownerId, peer.id);
     if (existing) {
-      return toSharedRoom(existing);
+      const [clientRoom] = await this.toClientRooms([existing], ownerId);
+      return clientRoom;
     }
 
     const room = await this.rooms.save(
@@ -121,7 +229,8 @@ export class RoomsService implements OnApplicationBootstrap {
       this.members.create({ roomId: room.id, userId: ownerId, role: MemberRole.Owner }),
       this.members.create({ roomId: room.id, userId: peer.id, role: MemberRole.Member }),
     ]);
-    return toSharedRoom(room);
+    const [clientRoom] = await this.toClientRooms([room], ownerId);
+    return clientRoom;
   }
 
   private async findDirectRoom(userId: string, peerId: string): Promise<RoomEntity | null> {
@@ -225,14 +334,40 @@ export class RoomsService implements OnApplicationBootstrap {
   }
 }
 
-function toSharedRoom(room: RoomEntity): Room {
+function toSharedRoom(
+  room: RoomEntity,
+  peer: RoomPeer | null,
+  lastMessage: RoomLastMessage | null,
+): Room {
   return {
     id: room.id,
     type: room.type,
     name: room.name,
     createdById: room.createdById,
     createdAt: room.createdAt.toISOString(),
+    peer,
+    lastMessage,
   };
+}
+
+/**
+ * Порядок чатов для UI: сначала те, где было последнее сообщение (свежие выше),
+ * чаты без сообщений — внизу, от новых к старым.
+ */
+function compareRooms(a: Room, b: Room): number {
+  const aTime = a.lastMessage ? Date.parse(a.lastMessage.createdAt) : null;
+  const bTime = b.lastMessage ? Date.parse(b.lastMessage.createdAt) : null;
+
+  if (aTime !== null && bTime !== null) {
+    return bTime - aTime;
+  }
+  if (aTime !== null) {
+    return -1;
+  }
+  if (bTime !== null) {
+    return 1;
+  }
+  return Date.parse(b.createdAt) - Date.parse(a.createdAt);
 }
 
 function toSharedMember(member: RoomMemberEntity, username: string): RoomMember {

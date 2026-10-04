@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
+import { Limits, type UserPreview } from '@messenger/shared';
 import { In, Repository } from 'typeorm';
 import { User } from './user.entity.js';
 
@@ -42,4 +43,34 @@ export class UsersService {
       usernameLower: In(usernames.map(toUsernameLower)),
     });
   }
+
+  /**
+   * Поиск людей, чтобы начать личку: по username, без учёта регистра.
+   * Себя не возвращаем, наружу отдаём только id и username — без хеша пароля.
+   */
+  async search(query: string, requesterId: string): Promise<UserPreview[]> {
+    const needle = query.trim().toLowerCase();
+    // Алиас u, а не user: user — зарезервированное слово Postgres,
+    // и обращение user."column" в сырой строке не проходит.
+    const found = await this.userRepository
+      .createQueryBuilder('u')
+      .select(['u.id', 'u.username'])
+      .where('u."usernameLower" LIKE :needle ESCAPE \'\\\'', {
+        needle: `%${escapeLike(needle)}%`,
+      })
+      .andWhere('u.id <> :requesterId', { requesterId })
+      .orderBy('u."usernameLower"', 'ASC')
+      .limit(Limits.userSearchMax)
+      .getMany();
+
+    return found.map((user) => ({ id: user.id, username: user.username }));
+  }
+}
+
+/**
+ * Экранируем спецсимволы LIKE, чтобы запрос `%` или `_` не превратился
+ * в «найди всех». Сами спецсимволы экранируем обратным слэшем.
+ */
+function escapeLike(value: string): string {
+  return value.replace(/[\\%_]/g, (char) => `\\${char}`);
 }

@@ -31,6 +31,18 @@ function check(name, ok, extra = '') {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/**
+ * Чаты одной группы идут от новых к старым: каждая дата не раньше следующей.
+ * dateOf отдаёт null для чатов из другой группы — их пропускаем.
+ */
+function chatsInOrder(rooms, dateOf) {
+  const dates = rooms
+    .map(dateOf)
+    .filter(Boolean)
+    .map((date) => Date.parse(date));
+  return dates.every((date, i) => i === 0 || dates[i - 1] >= date);
+}
+
 async function api(method, path, body, token) {
   const response = await fetch(`${API}${path}`, {
     method,
@@ -108,6 +120,7 @@ function waitForEvent(socket, event, predicate = () => true, ms = 5000) {
 const alice = await registerAndLogin('alice');
 const bob = await registerAndLogin('bob');
 const carol = await registerAndLogin('carol');
+const dave = await registerAndLogin('dave');
 
 check('alice и bob зарегистрированы и залогинены', Boolean(alice.token && bob.token));
 check(
@@ -205,6 +218,108 @@ const addThird = await api(
   alice.token,
 );
 check('третьего в личку добавить нельзя (403)', addThird.status === 403, `код ${addThird.status}`);
+
+// --- Список чатов для UI: peer, lastMessage и порядок ---
+const aliceRoomsAfter = (await api('GET', '/rooms', undefined, alice.token)).body;
+const directInList = Array.isArray(aliceRoomsAfter)
+  ? aliceRoomsAfter.find((room) => room.id === directId)
+  : undefined;
+check('после лички у alice в GET /rooms есть этот чат', Boolean(directInList));
+check(
+  'у лички в списке peer.username = bob (без регистра)',
+  directInList?.peer?.username?.toLowerCase() === 'bob',
+  `peer=${JSON.stringify(directInList?.peer)}`,
+);
+check('у general в списке peer = null', generalFor(aliceRoomsAfter)?.peer === null);
+
+const generalInList = generalFor(aliceRoomsAfter);
+check(
+  'lastMessage у general не пустой после сообщения alice',
+  generalInList?.lastMessage?.text === text,
+  `lastMessage=${JSON.stringify(generalInList?.lastMessage?.text)}`,
+);
+check(
+  'в lastMessage есть authorUsername',
+  generalInList?.lastMessage?.authorUsername?.toLowerCase() === 'alice',
+  `authorUsername=${generalInList?.lastMessage?.authorUsername}`,
+);
+
+// --- Порядок чатов: проверяем правило целиком, а не разовый снимок ---
+// Правило: чаты с сообщениями выше пустых, внутри каждой группы — от новых к старым.
+// Не опираемся на «какой именно чат оказался пустым»: база могла достаться непустой.
+const chatList = Array.isArray(aliceRoomsAfter) ? aliceRoomsAfter : [];
+const lastChatWithMessage = chatList.findLastIndex((room) => room.lastMessage);
+const firstEmptyChat = chatList.findIndex((room) => !room.lastMessage);
+check(
+  'чаты с сообщениями идут выше чатов без сообщений',
+  chatList.length > 0 && (firstEmptyChat === -1 || lastChatWithMessage < firstEmptyChat),
+  `порядок: ${chatList.map((room) => (room.lastMessage ? 'с сообщением' : 'пусто')).join(',')}`,
+);
+check(
+  'чаты с сообщениями от новых к старым',
+  chatsInOrder(chatList, (room) => room.lastMessage?.createdAt),
+  `даты: ${chatList
+    .map((room) => room.lastMessage?.createdAt)
+    .filter(Boolean)
+    .join(', ')}`,
+);
+check(
+  'пустые чаты от новых к старым',
+  chatsInOrder(chatList, (room) => (room.lastMessage ? null : room.createdAt)),
+);
+
+// --- Новый чат у второго собеседника: пустой, но с peer ---
+const daveDirect = await api('POST', '/rooms/direct', { username: 'dave' }, alice.token);
+check('вторая личка создалась', daveDirect.status === 201, `код ${daveDirect.status}`);
+check(
+  'у только что созданной лички lastMessage = null',
+  daveDirect.body?.lastMessage === null,
+  `lastMessage=${JSON.stringify(daveDirect.body?.lastMessage)}`,
+);
+
+const daveRooms = (await api('GET', '/rooms', undefined, dave.token)).body;
+const daveRoom = Array.isArray(daveRooms)
+  ? daveRooms.find((room) => room.id === daveDirect.body?.id)
+  : undefined;
+check(
+  'у второго собеседника в личке peer = alice',
+  daveRoom?.peer?.username?.toLowerCase() === 'alice',
+  `peer=${JSON.stringify(daveRoom?.peer)}`,
+);
+
+// --- Поиск людей ---
+const foundBob = await api('GET', '/users?q=bo', undefined, alice.token);
+const foundList = Array.isArray(foundBob.body) ? foundBob.body : [];
+check(
+  'GET /users?q=bo находит bob',
+  foundBob.status === 200 && foundList.some((u) => u.username?.toLowerCase() === 'bob'),
+  `код ${foundBob.status}, найдено ${foundList.length}`,
+);
+check(
+  'в поиске нет самой alice',
+  !foundList.some((u) => u.username?.toLowerCase() === 'alice'),
+  `найдено: ${foundList.map((u) => u.username).join(',') || '—'}`,
+);
+check(
+  'в поиске только id и username (без хеша пароля)',
+  foundList.every((u) => Object.keys(u).sort().join(',') === 'id,username'),
+);
+const searchNoAuth = await api('GET', '/users?q=bo');
+check(
+  'поиск без токена не работает (401)',
+  searchNoAuth.status === 401,
+  `код ${searchNoAuth.status}`,
+);
+const tooShort = await api('GET', '/users?q=a', undefined, alice.token);
+check('GET /users?q=a -> 400', tooShort.status === 400, `код ${tooShort.status}`);
+const tooShortSpaces = await api('GET', '/users?q=%20a%20', undefined, alice.token);
+check(
+  'GET /users?q=" a " -> 400 (trim)',
+  tooShortSpaces.status === 400,
+  `код ${tooShortSpaces.status}`,
+);
+const noQuery = await api('GET', '/users', undefined, alice.token);
+check('GET /users без q -> 400', noQuery.status === 400, `код ${noQuery.status}`);
 
 for (const connection of [aliceSocket, bobSocket, anon]) {
   connection.socket?.close();
