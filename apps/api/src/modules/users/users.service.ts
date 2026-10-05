@@ -60,7 +60,7 @@ export class UsersService {
       })
       .andWhere('u.id <> :requesterId', { requesterId })
       .orderBy('u."usernameLower"', 'ASC')
-      .limit(Limits.userSearchMax)
+      .limit(Limits.searchMaxResults)
       .getMany();
 
     return found.map((user) => ({ id: user.id, username: user.username }));

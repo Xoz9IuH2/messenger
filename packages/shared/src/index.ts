@@ -135,8 +135,8 @@ export const Limits = {
   historyDefaultLimit: 50,
   historyMaxLimit: 100,
   /** Поиск людей: меньше двух символов искать бессмысленно. */
-  userSearchMin: 2,
-  userSearchMax: 20,
+  searchMinQuery: 2,
+  searchMaxResults: 20,
 } as const;
 
 // --- Ответы API ---

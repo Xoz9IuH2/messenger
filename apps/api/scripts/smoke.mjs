@@ -219,6 +219,26 @@ const addThird = await api(
 );
 check('третьего в личку добавить нельзя (403)', addThird.status === 403, `код ${addThird.status}`);
 
+// --- Повторный POST /rooms/direct возвращает тот же чат ---
+const directAgain = await api('POST', '/rooms/direct', { username: 'bob' }, alice.token);
+check(
+  'повторный POST /rooms/direct вернул ту же комнату',
+  directAgain.status === 201 && directAgain.body?.id === directId,
+  `код ${directAgain.status}, ${directAgain.body?.id === directId ? 'id совпал' : 'id другой'}`,
+);
+const directSelf = await api('POST', '/rooms/direct', { username: 'alice' }, alice.token);
+check(
+  'личку с самим собой не создать (400)',
+  directSelf.status === 400,
+  `код ${directSelf.status}`,
+);
+const directGhost = await api('POST', '/rooms/direct', { username: 'nobody-here' }, alice.token);
+check(
+  'личка с несуществующим юзером -> 404',
+  directGhost.status === 404,
+  `код ${directGhost.status}`,
+);
+
 // --- Список чатов для UI: peer, lastMessage и порядок ---
 const aliceRoomsAfter = (await api('GET', '/rooms', undefined, alice.token)).body;
 const directInList = Array.isArray(aliceRoomsAfter)
@@ -320,6 +340,90 @@ check(
 );
 const noQuery = await api('GET', '/users', undefined, alice.token);
 check('GET /users без q -> 400', noQuery.status === 400, `код ${noQuery.status}`);
+
+// --- Удаление чата: правила доступа и последствия ---
+// Берём личку alice-dave и спрашиваем у API, кто в ней владелец: после
+// предыдущих прогонов комнату мог создать другой, и полагаться на «создал
+// значит владелец» нельзя.
+const doomedId = daveDirect.body?.id;
+const doomedMembers = (await api('GET', `/rooms/${doomedId}/members`, undefined, alice.token)).body;
+const sessionOf = new Map([alice, bob, carol, dave].map((session) => [session.user.id, session]));
+const ownerOfDoomed = Array.isArray(doomedMembers)
+  ? doomedMembers.find((member) => member.role === 'owner')
+  : undefined;
+const guestOfDoomed = Array.isArray(doomedMembers)
+  ? doomedMembers.find((member) => member.role !== 'owner')
+  : undefined;
+const ownerSession = sessionOf.get(ownerOfDoomed?.userId);
+const guestSession = sessionOf.get(guestOfDoomed?.userId);
+check(
+  'у лички двое участника: владелец и обычный',
+  Boolean(ownerSession && guestSession),
+  `владелец: ${ownerOfDoomed?.username}, второй: ${guestOfDoomed?.username}`,
+);
+
+const deleteAsPeer = await api('DELETE', `/rooms/${doomedId}`, undefined, guestSession.token);
+check(
+  'участник не владелец удалить личку не может (403)',
+  deleteAsPeer.status === 403,
+  `код ${deleteAsPeer.status}`,
+);
+const deleteAsStranger = await api('DELETE', `/rooms/${doomedId}`, undefined, carol.token);
+check(
+  'чужую личку удалить нельзя (403)',
+  deleteAsStranger.status === 403,
+  `код ${deleteAsStranger.status}`,
+);
+const deleteGeneral = await api('DELETE', `/rooms/${generalId}`, undefined, alice.token);
+check(
+  'общий чат удалять нельзя (403)',
+  deleteGeneral.status === 403,
+  `код ${deleteGeneral.status}`,
+);
+const deleteUnknown = await api(
+  'DELETE',
+  '/rooms/00000000-0000-4000-8000-000000000000',
+  undefined,
+  alice.token,
+);
+check(
+  'удаление несуществующего чата -> 404',
+  deleteUnknown.status === 404,
+  `код ${deleteUnknown.status}`,
+);
+const deleteNotUuid = await api('DELETE', '/rooms/not-a-uuid', undefined, alice.token);
+check('удаление по не-UUID -> 400', deleteNotUuid.status === 400, `код ${deleteNotUuid.status}`);
+
+const hasRoom = async (session, id) =>
+  (await api('GET', '/rooms', undefined, session.token)).body.some((room) => room.id === id);
+check(
+  'после неудачных попыток личка осталась у обоих участников',
+  (await hasRoom(ownerSession, doomedId)) && (await hasRoom(guestSession, doomedId)),
+);
+
+const deleted = await api('DELETE', `/rooms/${doomedId}`, undefined, ownerSession.token);
+check('владелец удалил личку (204)', deleted.status === 204, `код ${deleted.status}`);
+check(
+  'удалённая личка пропала из списка у обоих',
+  !(await hasRoom(ownerSession, doomedId)) && !(await hasRoom(guestSession, doomedId)),
+  `у ${ownerOfDoomed?.username} и ${guestOfDoomed?.username} её нет`,
+);
+check(
+  'удалённая личка больше не открывается (404)',
+  (await api('GET', `/rooms/${doomedId}`, undefined, ownerSession.token)).status === 404,
+);
+// Второй участник начинает личку заново: удалённая комната не воскресает.
+const reopens = await api(
+  'POST',
+  '/rooms/direct',
+  { username: guestOfDoomed?.username },
+  ownerSession.token,
+);
+check(
+  'после удаления личка создаётся заново (новый id)',
+  reopens.status === 201 && reopens.body?.id !== doomedId,
+  `код ${reopens.status}`,
+);
 
 for (const connection of [aliceSocket, bobSocket, anon]) {
   connection.socket?.close();

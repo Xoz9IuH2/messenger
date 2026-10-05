@@ -10,8 +10,8 @@ const trim = ({ value }: { value: unknown }): unknown =>
 export class SearchUsersQueryDto {
   @Transform(trim)
   @IsString({ message: 'q должен быть строкой' })
-  @MinLength(Limits.userSearchMin, {
-    message: `Ищи от ${Limits.userSearchMin} символов: так быстрее и не сольёт весь список`,
+  @MinLength(Limits.searchMinQuery, {
+    message: `Ищи от ${Limits.searchMinQuery} символов: так быстрее и не сольёт весь список`,
   })
   @MaxLength(Limits.usernameMax, { message: 'q слишком длинный' })
   q!: string;
