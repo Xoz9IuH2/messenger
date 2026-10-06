@@ -362,12 +362,8 @@ check(
   `владелец: ${ownerOfDoomed?.username}, второй: ${guestOfDoomed?.username}`,
 );
 
-const deleteAsPeer = await api('DELETE', `/rooms/${doomedId}`, undefined, guestSession.token);
-check(
-  'участник не владелец удалить личку не может (403)',
-  deleteAsPeer.status === 403,
-  `код ${deleteAsPeer.status}`,
-);
+// Негативные проверки выполняются ДО удаления участником: как только личка
+// в мягком удалении, чужак получит 404 (комната не найдена), а не 403.
 const deleteAsStranger = await api('DELETE', `/rooms/${doomedId}`, undefined, carol.token);
 check(
   'чужую личку удалить нельзя (403)',
@@ -401,8 +397,14 @@ check(
   (await hasRoom(ownerSession, doomedId)) && (await hasRoom(guestSession, doomedId)),
 );
 
-const deleted = await api('DELETE', `/rooms/${doomedId}`, undefined, ownerSession.token);
-check('владелец удалил личку (204)', deleted.status === 204, `код ${deleted.status}`);
+// Удалить личку может любой её участник, не только владелец: иначе фронту
+// пришлось бы выходить через members, оставляя у владельца «мёртвую личку».
+const deleteAsPeer = await api('DELETE', `/rooms/${doomedId}`, undefined, guestSession.token);
+check(
+  'участник не владелец может удалить личку (204)',
+  deleteAsPeer.status === 204,
+  `код ${deleteAsPeer.status}`,
+);
 check(
   'удалённая личка пропала из списка у обоих',
   !(await hasRoom(ownerSession, doomedId)) && !(await hasRoom(guestSession, doomedId)),

@@ -304,7 +304,7 @@ export class RoomsService implements OnApplicationBootstrap {
     await this.members.delete({ roomId, userId: targetUserId });
   }
 
-  /** Мягко удаляет чат. Общую комнату general удалить нельзя. */
+  /** Мягко удаляет чат: личку — любой её участник; general удалить нельзя; для групп — только владелец. */
   async deleteRoom(roomId: string, actorId: string): Promise<void> {
     const room = await this.rooms.findOneBy({ id: roomId });
     if (!room) {
@@ -315,7 +315,11 @@ export class RoomsService implements OnApplicationBootstrap {
     if (room.type === RoomType.General) {
       throw new ForbiddenException('Общую комнату general удалить нельзя');
     }
-    if (actor.role !== MemberRole.Owner) {
+
+    // Личку может удалить любой участник, не только владелец: иначе фронту
+    // пришлось бы выходить через members, оставляя у второго «мёртвую личку»
+    // (peer=null). Для групп — только владелец (групп пока нет, ветка на будущее).
+    if (room.type !== RoomType.Private && actor.role !== MemberRole.Owner) {
       throw new ForbiddenException('Удалить чат может только владелец');
     }
 
