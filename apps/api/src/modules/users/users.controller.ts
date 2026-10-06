@@ -1,23 +1,25 @@
-import { BadRequestException, Controller, Get, Query, UseGuards } from '@nestjs/common';
-import { Limits, type AuthUser, type UserPreview } from '@messenger/shared';
+import { Controller, Get, Query, UseGuards } from '@nestjs/common';
+import type { AuthUser, UserPreview } from '@messenger/shared';
 import { CurrentUser } from '../../common/auth/current-user.decorator.js';
 import { JwtAuthGuard } from '../../common/auth/jwt-auth.guard.js';
+import { SearchUsersQueryDto } from './users.dto.js';
 import { UsersService } from './users.service.js';
 
+/** Только под токеном: список людей и поиск нужны для входа в чат, а не публичные данные. */
 @Controller('users')
 @UseGuards(JwtAuthGuard)
 export class UsersController {
-  constructor(private readonly users: UsersService) {}
+  constructor(private readonly usersService: UsersService) {}
 
+  /**
+   * GET /users?q=al — поиск собеседника. Отдаём только id и username.
+   * Найденного можно сразу передать в POST /rooms/direct.
+   */
   @Get()
-  search(@Query('q') q: string | undefined, @CurrentUser() user: AuthUser): UserPreview[] {
-    const query = (q ?? '').trim();
-    if (query.length < Limits.searchMinQuery) {
-      throw new BadRequestException(`q должен быть минимум ${Limits.searchMinQuery} символа`);
-    }
-    return this.users.search(query, user.id, Limits.searchMaxResults).map((item) => ({
-      id: item.id,
-      username: item.username,
-    }));
+  search(
+    @Query() query: SearchUsersQueryDto,
+    @CurrentUser() user: AuthUser,
+  ): Promise<UserPreview[]> {
+    return this.usersService.search(query.q, user.id);
   }
 }

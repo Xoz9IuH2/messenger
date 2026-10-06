@@ -5,195 +5,382 @@ import {
   NotFoundException,
   OnApplicationBootstrap,
 } from '@nestjs/common';
-import { MemberRole, RoomType, type Room, type RoomMember } from '@messenger/shared';
-import { randomUUID } from 'node:crypto';
-import { MessageIndex } from '../messages/message-index.service.js';
+import { InjectRepository } from '@nestjs/typeorm';
+import {
+  MemberRole,
+  RoomType,
+  type Room,
+  type RoomLastMessage,
+  type RoomMember,
+  type RoomPeer,
+} from '@messenger/shared';
+import { In, Repository } from 'typeorm';
+import { Message } from '../messages/message.entity.js';
 import { UsersService } from '../users/users.service.js';
+import { RoomMember as RoomMemberEntity } from './room-member.entity.js';
+import { Room as RoomEntity } from './room.entity.js';
 
-interface StoredRoom {
+/** Строка, которую отдаёт getRawMany() для последнего сообщения. */
+interface LastMessageRow {
   id: string;
-  type: RoomType;
-  name: string | null;
-  createdById: string | null;
-  createdAt: Date;
-  deleted: boolean;
-}
-
-interface StoredMember {
   roomId: string;
-  userId: string;
-  role: MemberRole;
-  joinedAt: Date;
+  text: string;
+  // Сырое значение драйвера: pg отдаёт timestamp строкой, поэтому Date напрямую не зовём.
+  createdAt: string | Date;
+  authorUsername: string;
 }
 
 @Injectable()
 export class RoomsService implements OnApplicationBootstrap {
-  private readonly rooms = new Map<string, StoredRoom>();
-  private readonly members: StoredMember[] = [];
-
   constructor(
+    @InjectRepository(RoomEntity)
+    private readonly rooms: Repository<RoomEntity>,
+    @InjectRepository(RoomMemberEntity)
+    private readonly members: Repository<RoomMemberEntity>,
+    // Репозиторий сообщений берём напрямую, а не через MessagesService:
+    // тот сам на этом сервисе и зависит, получился бы цикл.
+    @InjectRepository(Message)
+    private readonly messages: Repository<Message>,
     private readonly users: UsersService,
-    private readonly messageIndex: MessageIndex,
   ) {}
 
-  onApplicationBootstrap() {
-    this.getOrCreateGeneralRoom();
+  /** Общая комната general должна существовать всегда — создаём её при старте. */
+  async onApplicationBootstrap(): Promise<void> {
+    const general = await this.getOrCreateGeneralRoom();
+    console.log(`[rooms] общая комната на месте: ${general.name} (${general.id})`);
   }
 
-  getOrCreateGeneralRoom(): StoredRoom {
-    const existing = [...this.rooms.values()].find(
-      (room) => room.type === RoomType.General && !room.deleted,
-    );
-    if (existing) return existing;
-    const room: StoredRoom = {
-      id: randomUUID(),
-      type: RoomType.General,
-      name: 'general',
-      createdById: null,
-      createdAt: new Date(),
-      deleted: false,
-    };
-    this.rooms.set(room.id, room);
-    return room;
+  // --- Членство: единственное место, где решается, кому можно что ---
+
+  async isMember(roomId: string, userId: string): Promise<boolean> {
+    return (await this.members.countBy({ roomId, userId })) > 0;
   }
 
-  joinGeneral(userId: string) {
-    this.addMemberIfAbsent(this.getOrCreateGeneralRoom(), userId, MemberRole.Member);
-  }
-
-  isMember(roomId: string, userId: string): boolean {
-    return this.members.some((member) => member.roomId === roomId && member.userId === userId);
-  }
-
-  assertMember(roomId: string, userId: string): StoredMember {
-    const member = this.members.find((item) => item.roomId === roomId && item.userId === userId);
+  /**
+   * Главная проверка доступа во всём проекте: кто угодно получает 403,
+   * если он не состоит в чате. Никакой «админки, чтобы посмотреть все переписки».
+   */
+  async assertMember(roomId: string, userId: string): Promise<RoomMemberEntity> {
+    const member = await this.members.findOneBy({ roomId, userId });
     if (!member) {
       throw new ForbiddenException('Ты не участник этого чата');
     }
     return member;
   }
 
-  listForUser(userId: string): Room[] {
-    const roomIds = this.members.filter((member) => member.userId === userId).map((m) => m.roomId);
-    return [...this.rooms.values()]
-      .filter((room) => !room.deleted && roomIds.includes(room.id))
-      .map((room) => this.toSharedRoom(room, userId))
-      .sort((a, b) => {
-        const aTime = a.lastMessage?.createdAt ?? a.createdAt;
-        const bTime = b.lastMessage?.createdAt ?? b.createdAt;
-        return new Date(bTime).getTime() - new Date(aTime).getTime();
-      });
+  // --- Общая комната ---
+
+  async getOrCreateGeneralRoom(): Promise<RoomEntity> {
+    const existing = await this.rooms.findOne({ where: { type: RoomType.General } });
+    if (existing) {
+      return existing;
+    }
+    return this.rooms.save(
+      this.rooms.create({ type: RoomType.General, name: 'general', createdById: null }),
+    );
   }
 
-  getRoomForMember(roomId: string, userId: string): Room {
-    const room = this.rooms.get(roomId);
-    if (!room || room.deleted) {
+  /** Новый пользователь сразу становится участником general. */
+  async joinGeneral(userId: string): Promise<void> {
+    const general = await this.getOrCreateGeneralRoom();
+    await this.addMemberIfAbsent(general, userId, MemberRole.Member);
+  }
+
+  // --- Списки и выборки ---
+
+  /**
+   * Список чатов для UI: мои комнаты + собеседник по личке + последнее
+   * сообщение. Порядок: чаты с более новым последним сообщением выше,
+   * пустые — внизу, от новых к старым.
+   */
+  async listForUser(userId: string): Promise<Room[]> {
+    const myMembers = await this.members.findBy({ userId });
+    if (myMembers.length === 0) {
+      return [];
+    }
+    const rooms = await this.rooms.find({
+      where: { id: In(myMembers.map((member) => member.roomId)) },
+    });
+    return (await this.toClientRooms(rooms, userId)).sort(compareRooms);
+  }
+
+  /** Дополняет комнаты данными для отрисовки списка: peer и lastMessage. */
+  private async toClientRooms(rooms: RoomEntity[], userId: string): Promise<Room[]> {
+    if (rooms.length === 0) {
+      return [];
+    }
+    const roomIds = rooms.map((room) => room.id);
+    const privateIds = rooms
+      .filter((room) => room.type === RoomType.Private)
+      .map((room) => room.id);
+
+    const [peers, lastMessages] = await Promise.all([
+      this.peersByRoom(privateIds, userId),
+      this.lastMessagesByRoom(roomIds),
+    ]);
+
+    return rooms.map((room) =>
+      toSharedRoom(room, peers.get(room.id) ?? null, lastMessages.get(room.id) ?? null),
+    );
+  }
+
+  /** Кто собеседник в каждой личке: любой участник, кроме меня самого. */
+  private async peersByRoom(roomIds: string[], userId: string): Promise<Map<string, RoomPeer>> {
+    const peers = new Map<string, RoomPeer>();
+    if (roomIds.length === 0) {
+      return peers;
+    }
+
+    const members = await this.members.find({
+      where: { roomId: In(roomIds) },
+      relations: { user: true },
+    });
+
+    for (const member of members) {
+      if (member.userId === userId || peers.has(member.roomId)) {
+        continue;
+      }
+      // Личка сейчас только для двоих, поэтому «первый не я» — это и есть собеседник.
+      peers.set(member.roomId, {
+        id: member.userId,
+        username: member.user.username,
+      });
+    }
+    return peers;
+  }
+
+  /**
+   * Последнее видимое сообщение по каждому чату — одним запросом.
+   * DISTINCT ON (roomId) оставляет самую свежую строку на каждый чат.
+   */
+  private async lastMessagesByRoom(roomIds: string[]): Promise<Map<string, RoomLastMessage>> {
+    const result = new Map<string, RoomLastMessage>();
+    if (roomIds.length === 0) {
+      return result;
+    }
+
+    const rows = await this.messages
+      .createQueryBuilder('message')
+      .leftJoin('users', 'author', 'author.id = message."authorId"')
+      .select(
+        'DISTINCT ON (message."roomId") message."id", message."roomId", message."text", message."createdAt", author."username" AS "authorUsername"',
+      )
+      .where('message."roomId" IN (:...roomIds)', { roomIds })
+      // TypeORM сам добавляет "deletedAt IS NULL"; пишем явно, чтобы это
+      // не было тайной и не отвалилось при смене настроек репозитория.
+      .andWhere('message."deletedAt" IS NULL')
+      .orderBy('message."roomId"', 'ASC')
+      .addOrderBy('message."createdAt"', 'DESC')
+      .getRawMany<LastMessageRow>();
+
+    for (const row of rows) {
+      result.set(row.roomId, {
+        id: row.id,
+        text: row.text,
+        createdAt: new Date(row.createdAt).toISOString(),
+        authorUsername: row.authorUsername,
+      });
+    }
+    return result;
+  }
+
+  async getRoomForMember(roomId: string, userId: string): Promise<Room> {
+    const room = await this.rooms.findOneBy({ id: roomId });
+    if (!room) {
       throw new NotFoundException('Чат не найден или удалён');
     }
-    this.assertMember(roomId, userId);
-    return this.toSharedRoom(room, userId);
+    await this.assertMember(roomId, userId);
+    // Формат тот же, что и в списке: с peer и lastMessage.
+    const [clientRoom] = await this.toClientRooms([room], userId);
+    return clientRoom;
   }
 
-  listMembers(roomId: string, requesterId: string): RoomMember[] {
-    this.getRoomForMember(roomId, requesterId);
-    return this.members
-      .filter((member) => member.roomId === roomId)
-      .map((member) => {
-        const user = this.users.findById(member.userId);
-        return {
-          roomId: member.roomId,
-          userId: member.userId,
-          username: user?.username ?? member.userId,
-          role: member.role,
-          joinedAt: member.joinedAt.toISOString(),
-        };
-      });
+  async listMembers(roomId: string, requesterId: string): Promise<RoomMember[]> {
+    await this.getRoomForMember(roomId, requesterId);
+    const members = await this.members.find({
+      where: { roomId },
+      relations: { user: true },
+      order: { joinedAt: 'ASC' },
+    });
+    return members.map((member) => toSharedMember(member, member.user.username));
   }
 
-  createDirectRoom(ownerId: string, peerUsername: string): Room {
-    const peer = this.users.findByUsername(peerUsername);
+  // --- Личка ---
+
+  /** Создаёт (или находит существующую) личку между двумя пользователями. */
+  async createDirectRoom(ownerId: string, peerUsername: string): Promise<Room> {
+    const peer = await this.users.findByUsername(peerUsername);
     if (!peer) {
       throw new NotFoundException(`Пользователь ${peerUsername} не найден`);
     }
     if (peer.id === ownerId) {
       throw new BadRequestException('Нельзя создать личку с самим собой');
     }
-    const existing = this.findDirectRoom(ownerId, peer.id);
-    if (existing) return this.toSharedRoom(existing, ownerId);
 
-    const room: StoredRoom = {
-      id: randomUUID(),
-      type: RoomType.Private,
-      name: null,
-      createdById: ownerId,
-      createdAt: new Date(),
-      deleted: false,
-    };
-    this.rooms.set(room.id, room);
-    this.members.push(
-      { roomId: room.id, userId: ownerId, role: MemberRole.Owner, joinedAt: new Date() },
-      { roomId: room.id, userId: peer.id, role: MemberRole.Member, joinedAt: new Date() },
+    const existing = await this.findDirectRoom(ownerId, peer.id);
+    if (existing) {
+      const [clientRoom] = await this.toClientRooms([existing], ownerId);
+      return clientRoom;
+    }
+
+    const room = await this.rooms.save(
+      this.rooms.create({ type: RoomType.Private, name: null, createdById: ownerId }),
     );
-    return this.toSharedRoom(room, ownerId);
+    await this.members.save([
+      this.members.create({ roomId: room.id, userId: ownerId, role: MemberRole.Owner }),
+      this.members.create({ roomId: room.id, userId: peer.id, role: MemberRole.Member }),
+    ]);
+    const [clientRoom] = await this.toClientRooms([room], ownerId);
+    return clientRoom;
   }
 
-  addMember(roomId: string, actorId: string): RoomMember {
-    const room = this.rooms.get(roomId);
-    if (!room || room.deleted) {
+  private async findDirectRoom(userId: string, peerId: string): Promise<RoomEntity | null> {
+    const myRooms = await this.members.findBy({ userId });
+    if (myRooms.length === 0) {
+      return null;
+    }
+
+    const privateRooms = await this.rooms.find({
+      where: { id: In(myRooms.map((member) => member.roomId)), type: RoomType.Private },
+    });
+    if (privateRooms.length === 0) {
+      return null;
+    }
+
+    const shared = await this.members.findBy({
+      roomId: In(privateRooms.map((room) => room.id)),
+      userId: peerId,
+    });
+    const common = shared[0];
+    if (!common) {
+      return null;
+    }
+    return privateRooms.find((room) => room.id === common.roomId) ?? null;
+  }
+
+  // --- Добавление и удаление участников ---
+
+  /**
+   * Добавление участников. Групповых чатов пока нет, поэтому любой вызов
+   * отклоняется: в общую комнату попадают все при регистрации, а личка
+   * только для двоих. Отвечаем 403, а не 404: чат существует, но правило запрещает.
+   */
+  async addMember(roomId: string, actorId: string, targetUsername: string): Promise<RoomMember> {
+    const room = await this.rooms.findOneBy({ id: roomId });
+    if (!room) {
       throw new NotFoundException('Чат не найден или удалён');
     }
-    this.assertMember(roomId, actorId);
+    await this.assertMember(roomId, actorId);
+
     if (room.type === RoomType.General) {
-      throw new ForbiddenException('В общую комнату добавлять нельзя');
+      throw new ForbiddenException(
+        'В общую комнату добавлять нельзя: туда попадают все при регистрации',
+      );
     }
-    throw new ForbiddenException('В личку нельзя добавлять третьего');
+    throw new ForbiddenException(
+      `Личка только для двоих: добавить ${targetUsername} третьим нельзя, групповых чатов пока нет`,
+    );
   }
 
-  private toSharedRoom(room: StoredRoom, viewerId: string): Room {
-    const last = this.messageIndex.get(room.id);
-    return {
-      id: room.id,
-      type: room.type,
-      name: room.name,
-      createdById: room.createdById,
-      createdAt: room.createdAt.toISOString(),
-      peer: this.peerFor(room, viewerId),
-      lastMessage: last
-        ? {
-            id: last.id,
-            text: last.text,
-            createdAt: last.createdAt,
-            authorUsername: last.authorUsername,
-          }
-        : null,
-    };
-  }
+  /**
+   * Убрать участника: либо выходишь сам (targetUserId === actorId),
+   * либо владелец кикает кого-то. Владельца удалить нельзя.
+   */
+  async removeMember(roomId: string, actorId: string, targetUserId: string): Promise<void> {
+    const actor = await this.assertMember(roomId, actorId);
 
-  private peerFor(room: StoredRoom, viewerId: string): Room['peer'] {
-    if (room.type !== RoomType.Private) return null;
-    const other = this.members.find((member) => member.roomId === room.id && member.userId !== viewerId);
-    if (!other) return null;
-    const user = this.users.findById(other.userId);
-    return user ? { id: user.id, username: user.username } : null;
-  }
-
-  private findDirectRoom(userId: string, peerId: string): StoredRoom | null {
-    const myRooms = this.members.filter((member) => member.userId === userId).map((m) => m.roomId);
-    for (const roomId of myRooms) {
-      const room = this.rooms.get(roomId);
-      if (!room || room.deleted || room.type !== RoomType.Private) continue;
-      if (this.members.some((member) => member.roomId === roomId && member.userId === peerId)) {
-        return room;
-      }
+    if (targetUserId !== actorId && actor.role !== MemberRole.Owner) {
+      throw new ForbiddenException('Убирать других участников может только владелец чата');
     }
-    return null;
+
+    const target = await this.members.findOneBy({ roomId, userId: targetUserId });
+    if (!target) {
+      throw new NotFoundException('Пользователь не состоит в этом чате');
+    }
+    if (target.role === MemberRole.Owner) {
+      throw new ForbiddenException('Владельца чата убрать нельзя');
+    }
+
+    await this.members.delete({ roomId, userId: targetUserId });
   }
 
-  private addMemberIfAbsent(room: StoredRoom, userId: string, role: MemberRole): StoredMember {
-    const existing = this.members.find((member) => member.roomId === room.id && member.userId === userId);
-    if (existing) return existing;
-    const member: StoredMember = { roomId: room.id, userId, role, joinedAt: new Date() };
-    this.members.push(member);
-    return member;
+  /** Мягко удаляет чат: личку — любой её участник; general удалить нельзя; для групп — только владелец. */
+  async deleteRoom(roomId: string, actorId: string): Promise<void> {
+    const room = await this.rooms.findOneBy({ id: roomId });
+    if (!room) {
+      throw new NotFoundException('Чат не найден или уже удалён');
+    }
+    const actor = await this.assertMember(roomId, actorId);
+
+    if (room.type === RoomType.General) {
+      throw new ForbiddenException('Общую комнату general удалить нельзя');
+    }
+
+    // Личку может удалить любой участник, не только владелец: иначе фронту
+    // пришлось бы выходить через members, оставляя у второго «мёртвую личку»
+    // (peer=null). Для групп — только владелец (групп пока нет, ветка на будущее).
+    if (room.type !== RoomType.Private && actor.role !== MemberRole.Owner) {
+      throw new ForbiddenException('Удалить чат может только владелец');
+    }
+
+    await this.rooms.softDelete({ id: roomId });
   }
+
+  private async addMemberIfAbsent(
+    room: RoomEntity,
+    userId: string,
+    role: MemberRole,
+  ): Promise<RoomMemberEntity> {
+    const existing = await this.members.findOneBy({ roomId: room.id, userId });
+    if (existing) {
+      return existing;
+    }
+    return this.members.save(this.members.create({ roomId: room.id, userId, role }));
+  }
+}
+
+function toSharedRoom(
+  room: RoomEntity,
+  peer: RoomPeer | null,
+  lastMessage: RoomLastMessage | null,
+): Room {
+  return {
+    id: room.id,
+    type: room.type,
+    name: room.name,
+    createdById: room.createdById,
+    createdAt: room.createdAt.toISOString(),
+    peer,
+    lastMessage,
+  };
+}
+
+/**
+ * Порядок чатов для UI: сначала те, где было последнее сообщение (свежие выше),
+ * чаты без сообщений — внизу, от новых к старым.
+ */
+function compareRooms(a: Room, b: Room): number {
+  const aTime = a.lastMessage ? Date.parse(a.lastMessage.createdAt) : null;
+  const bTime = b.lastMessage ? Date.parse(b.lastMessage.createdAt) : null;
+
+  if (aTime !== null && bTime !== null) {
+    return bTime - aTime;
+  }
+  if (aTime !== null) {
+    return -1;
+  }
+  if (bTime !== null) {
+    return 1;
+  }
+  return Date.parse(b.createdAt) - Date.parse(a.createdAt);
+}
+
+function toSharedMember(member: RoomMemberEntity, username: string): RoomMember {
+  return {
+    roomId: member.roomId,
+    userId: member.userId,
+    username,
+    role: member.role,
+    joinedAt: member.joinedAt.toISOString(),
+  };
 }

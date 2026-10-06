@@ -3,12 +3,14 @@
  * Единый источник правды для контрактов API и WebSocket-событий.
  */
 
+// --- Пользователь ---
 export interface User {
   id: string;
   username: string;
-  createdAt: string;
+  createdAt: string; // ISO-строка
 }
 
+/** То же самое, но в том виде, в котором сервер кладёт автора в токен и в `request.user`. */
 export interface AuthUser {
   id: string;
   username: string;
@@ -19,60 +21,26 @@ export interface AuthCredentials {
   password: string;
 }
 
-export interface LoginResponse {
-  accessToken: string;
-  user: User;
-}
-
-export type AuthResponse = LoginResponse;
-
+// --- Сообщение ---
 export interface Message {
   id: string;
   roomId: string;
   authorId: string;
+  /** Username автора в том виде, как он его ввёл при регистрации. */
   authorUsername: string;
   text: string;
-  createdAt: string;
+  createdAt: string; // ISO-строка
 }
 
-export interface MessagePage {
-  messages: Message[];
-  hasMore: boolean;
-}
+// --- Комната / чат ---
 
+/** `general` — общая комната, `private` — личка (диалог один на один). Их не смешиваем. */
 export const RoomType = {
   General: 'general',
   Private: 'private',
 } as const;
 
 export type RoomType = (typeof RoomType)[keyof typeof RoomType];
-
-export interface RoomPeer {
-  id: string;
-  username: string;
-}
-
-export interface RoomLastMessage {
-  id: string;
-  text: string;
-  createdAt: string;
-  authorUsername: string;
-}
-
-export interface Room {
-  id: string;
-  type: RoomType;
-  name: string | null;
-  createdById: string | null;
-  createdAt: string;
-  peer: RoomPeer | null;
-  lastMessage: RoomLastMessage | null;
-}
-
-export interface UserPreview {
-  id: string;
-  username: string;
-}
 
 export const MemberRole = {
   Owner: 'owner',
@@ -89,38 +57,109 @@ export interface RoomMember {
   joinedAt: string;
 }
 
+/** Собеседник по личке. У общей комнаты собеседника нет — там null. */
+export interface RoomPeer {
+  id: string;
+  username: string;
+}
+
+/**
+ * Последнее сообщение чата — урезанное, для списка чатов.
+ * Полная версия сообщения — это Message.
+ */
+export interface RoomLastMessage {
+  id: string;
+  text: string;
+  createdAt: string; // ISO-строка
+  authorUsername: string;
+}
+
+/**
+ * Чат так, как его видит клиент в списке чатов.
+ * Порядок: сначала чаты с более новым последним сообщением,
+ * чаты без сообщений — внизу, от новых к старым.
+ */
+export interface Room {
+  id: string;
+  type: RoomType;
+  /** У `general` — название комнаты, у лички — null. */
+  name: string | null;
+  createdById: string | null;
+  createdAt: string;
+  /** Для `private` — второй участник, для `general` — null. */
+  peer: RoomPeer | null;
+  /** Последнее видимое сообщение или null, если чат пустой. */
+  lastMessage: RoomLastMessage | null;
+}
+
+/** Публичные данные пользователя — без пароля и без даты регистрации. */
+export interface UserPreview {
+  id: string;
+  username: string;
+}
+
+// --- WebSocket-события (имена каналов) ---
 export const WsEvents = {
   MessageSend: 'message:send',
   MessageNew: 'message:new',
   RoomJoin: 'room:join',
   RoomLeave: 'room:leave',
+  /** Сервер шлёт клиенту, если он попытался сделать что-то недозволенное. */
   Error: 'chat:error',
 } as const;
 
 export type WsEvent = (typeof WsEvents)[keyof typeof WsEvents];
 
+/** Тело сообщения об ошибке, которое приходит по WsEvents.Error. */
 export interface WsError {
   code: 'unauthorized' | 'forbidden' | 'invalid';
   message: string;
 }
 
+// --- Payload для отправки сообщения (клиент -> сервер) ---
 export interface SendMessagePayload {
   roomId: string;
   text: string;
 }
 
+// --- Ошибки API ---
+export interface ApiErrorBody {
+  statusCode: number;
+  message: string | string[];
+  error?: string;
+}
+
+// --- Общие ограничения (одни и те же для бэка и фронта) ---
 export const Limits = {
   usernameMin: 3,
   usernameMax: 32,
   passwordMin: 8,
+  /** Больше 72 байт bcrypt не берёт — всё после молча обрежется. */
   passwordMax: 72,
   messageMax: 4000,
   historyDefaultLimit: 50,
   historyMaxLimit: 100,
+  /** Поиск людей: меньше двух символов искать бессмысленно. */
   searchMinQuery: 2,
   searchMaxResults: 20,
 } as const;
 
+// --- Ответы API ---
+export interface LoginResponse {
+  accessToken: string;
+  user: User;
+}
+
+export type AuthResponse = LoginResponse;
+
+export interface MessagePage {
+  /** Сообщения по возрастанию времени (старые -> новые). */
+  messages: Message[];
+  /** Есть ли ещё более старые сообщения на сервере. */
+  hasMore: boolean;
+}
+
+// --- Крипта (веб CryptoPage + API crypto-модуль) ---
 export interface CryptoCoin {
   id: string;
   symbol: string;

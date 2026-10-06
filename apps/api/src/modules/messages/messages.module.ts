@@ -1,12 +1,12 @@
 import { Module } from '@nestjs/common';
+import { TypeOrmModule } from '@nestjs/typeorm';
 import { RoomsModule } from '../rooms/rooms.module.js';
-import { UsersModule } from '../users/users.module.js';
-import { MessageIndexModule } from './message-index.module.js';
+import { Message } from './message.entity.js';
 import { MessagesController } from './messages.controller.js';
 import { MessagesService } from './messages.service.js';
 
 @Module({
-  imports: [RoomsModule, UsersModule, MessageIndexModule],
+  imports: [TypeOrmModule.forFeature([Message]), RoomsModule],
   providers: [MessagesService],
   controllers: [MessagesController],
   exports: [MessagesService],

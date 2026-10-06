@@ -1,11 +1,6 @@
-import {
-  BadRequestException,
-  ConflictException,
-  Injectable,
-  UnauthorizedException,
-} from '@nestjs/common';
+import { ConflictException, Injectable, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
-import { Limits, type LoginResponse, type User as SharedUser } from '@messenger/shared';
+import type { LoginResponse, User as SharedUser } from '@messenger/shared';
 import * as bcrypt from 'bcryptjs';
 import { RoomsService } from '../rooms/rooms.service.js';
 import { UsersService } from '../users/users.service.js';
@@ -19,55 +14,44 @@ export class AuthService {
   ) {}
 
   async register(username: string, password: string): Promise<SharedUser> {
-    const cleanUsername = this.assertCredentials(username, password);
-    if (this.usersService.findByUsername(cleanUsername)) {
+    const existingUser = await this.usersService.findByUsername(username);
+    if (existingUser) {
       throw new ConflictException('Пользователь с таким username уже есть');
     }
-    const user = this.usersService.createUser(cleanUsername, await bcrypt.hash(password, 10));
-    this.roomsService.joinGeneral(user.id);
-    return this.toShared(user);
+
+    const passwordHash = await bcrypt.hash(password, 10);
+    const user = await this.usersService.createUser(username, passwordHash);
+
+    // Каждый новый участник сразу попадает в общую комнату general:
+    // так правило «историю видят только участники чата» работает одинаково
+    // и для общей комнаты, и для лички.
+    await this.roomsService.joinGeneral(user.id);
+
+    return this.toSharedUser(user);
   }
 
   async login(username: string, password: string): Promise<LoginResponse> {
-    const cleanUsername = this.assertCredentials(username, password, true);
-    const user = this.usersService.findByUsername(cleanUsername);
+    const user = await this.usersService.findByUsername(username);
+    // Одинаковая ошибка и на «нет такого юзера», и на «неверный пароль»:
+    // иначе можно перебором выяснить, какие username вообще существуют.
     if (!user) {
       throw new UnauthorizedException('Invalid credentials');
     }
+
     const passwordOk = await bcrypt.compare(password, user.passwordHash);
     if (!passwordOk) {
       throw new UnauthorizedException('Invalid credentials');
     }
+
     const accessToken = await this.jwt.signAsync({
       sub: user.id,
       username: user.username,
     });
-    return { accessToken, user: this.toShared(user) };
+
+    return { accessToken, user: this.toSharedUser(user) };
   }
 
-  private assertCredentials(username: string, password: string, forLogin = false): string {
-    const cleanUsername = (username ?? '').trim();
-    if (
-      cleanUsername.length < Limits.usernameMin ||
-      cleanUsername.length > Limits.usernameMax
-    ) {
-      throw new BadRequestException(
-        `username должен быть от ${Limits.usernameMin} до ${Limits.usernameMax} символов`,
-      );
-    }
-    if (!forLogin && !/^[a-zA-Z0-9_.-]+$/.test(cleanUsername)) {
-      throw new BadRequestException('username: только латиница, цифры и символы _ . -');
-    }
-    if (typeof password !== 'string' || password.length < (forLogin ? 1 : Limits.passwordMin)) {
-      throw new BadRequestException(`password должен быть минимум ${Limits.passwordMin} символов`);
-    }
-    if (password.length > Limits.passwordMax) {
-      throw new BadRequestException(`password должен быть максимум ${Limits.passwordMax} символов`);
-    }
-    return cleanUsername;
-  }
-
-  private toShared(user: { id: string; username: string; createdAt: Date }): SharedUser {
+  private toSharedUser(user: { id: string; username: string; createdAt: Date }): SharedUser {
     return {
       id: user.id,
       username: user.username,

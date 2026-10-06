@@ -1,7 +1,18 @@
-import { Controller, Get, Param, ParseUUIDPipe, Query, UseGuards } from '@nestjs/common';
+import {
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  ParseUUIDPipe,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
 import type { AuthUser, MessagePage } from '@messenger/shared';
 import { CurrentUser } from '../../common/auth/current-user.decorator.js';
 import { JwtAuthGuard } from '../../common/auth/jwt-auth.guard.js';
+import { HistoryQueryDto } from './messages.dto.js';
 import { MessagesService } from './messages.service.js';
 
 @Controller('rooms/:roomId/messages')
@@ -9,16 +20,27 @@ import { MessagesService } from './messages.service.js';
 export class MessagesController {
   constructor(private readonly messagesService: MessagesService) {}
 
+  /** История чата. Доступна только участникам этого чата. */
   @Get()
   history(
     @Param('roomId', ParseUUIDPipe) roomId: string,
-    @Query('limit') limit: string | undefined,
-    @Query('before') before: string | undefined,
+    @Query() query: HistoryQueryDto,
     @CurrentUser() user: AuthUser,
-  ): MessagePage {
+  ): Promise<MessagePage> {
     return this.messagesService.findByRoom(roomId, user.id, {
-      limit: limit ? Number(limit) : undefined,
-      before,
+      limit: query.limit,
+      before: query.before,
     });
+  }
+
+  /** Мягкое удаление сообщения: автором или владельцем чата. */
+  @Delete(':id')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async remove(
+    @Param('roomId', ParseUUIDPipe) roomId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: AuthUser,
+  ): Promise<void> {
+    await this.messagesService.remove(id, roomId, user.id);
   }
 }

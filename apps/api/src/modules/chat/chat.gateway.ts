@@ -20,6 +20,15 @@ import { Server, Socket } from 'socket.io';
 import { MessagesService } from '../messages/messages.service.js';
 import { RoomsService } from '../rooms/rooms.service.js';
 
+/**
+ * WebSocket-шлюз чата.
+ *
+ * Правила:
+ * - без валидного JWT рукопожатие не проходит: клиент вообще не подключается;
+ * - authorId берётся только из токена, клиент его не подставляет;
+ * - писать и подписываться можно только в чатах, где ты участник;
+ * - новое сообщение сначала сохраняется в БД и только потом рассылается.
+ */
 @WebSocketGateway({ cors: { origin: '*' } })
 export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
   private readonly logger = new Logger(ChatGateway.name);
@@ -33,10 +42,14 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
   @WebSocketServer()
   server!: Server;
 
+  /**
+   * Проверка токена до рукопожатия: соединение без валидного JWT не доходит
+   * до handleConnection, клиент получает connect_error, а не connect.
+   */
   afterInit(server: Server): void {
     server.use(async (socket, next) => {
-      const token = socket.handshake.auth?.token;
-      if (typeof token !== 'string' || !token) {
+      const token = readToken(socket);
+      if (!token) {
         return next(new Error('unauthorized: нужен токен'));
       }
       try {
@@ -49,9 +62,13 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     });
   }
 
-  handleConnection(client: Socket): void {
-    const user = client.data.user as AuthUser | undefined;
-    if (user) this.logger.log(`Подключился ${user.username} (${client.id})`);
+  async handleConnection(client: Socket): Promise<void> {
+    const user = readUser(client);
+    if (!user) {
+      // Сюда не дойдём: middleware выше уже отсекает всё без токена.
+      return;
+    }
+    this.logger.log(`Подключился ${user.username} (${client.id})`);
   }
 
   handleDisconnect(client: Socket): void {
@@ -59,53 +76,72 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
   }
 
   @SubscribeMessage(WsEvents.RoomJoin)
-  handleJoinRoom(@MessageBody() body: unknown, @ConnectedSocket() client: Socket): void {
-    const user = client.data.user as AuthUser | undefined;
+  async handleJoinRoom(
+    @MessageBody() body: unknown,
+    @ConnectedSocket() client: Socket,
+  ): Promise<void> {
+    const user = readUser(client);
+    if (!user) {
+      return;
+    }
+
     const roomId = readRoomId(body);
-    if (!user || !roomId) {
-      this.fail(client, 'invalid', 'Ожидается roomId');
-      return;
+    if (!roomId) {
+      return this.fail(client, 'invalid', 'Ожидается roomId');
     }
-    if (!this.roomsService.isMember(roomId, user.id)) {
-      this.fail(client, 'forbidden', 'Ты не участник этого чата');
-      return;
+
+    if (!(await this.roomsService.isMember(roomId, user.id))) {
+      return this.fail(client, 'forbidden', 'Ты не участник этого чата');
     }
-    void client.join(roomId);
+
+    await client.join(roomId);
   }
 
   @SubscribeMessage(WsEvents.RoomLeave)
-  handleLeaveRoom(@MessageBody() body: unknown, @ConnectedSocket() client: Socket): void {
+  async handleLeaveRoom(
+    @MessageBody() body: unknown,
+    @ConnectedSocket() client: Socket,
+  ): Promise<void> {
     const roomId = readRoomId(body);
-    if (roomId) void client.leave(roomId);
+    if (roomId) {
+      await client.leave(roomId);
+    }
   }
 
   @SubscribeMessage(WsEvents.MessageSend)
-  handleMessage(@MessageBody() body: unknown, @ConnectedSocket() client: Socket): void {
-    const user = client.data.user as AuthUser | undefined;
-    if (!user) return;
-    const { roomId, text } = readMessage(body);
-    const cleanText = text.trim();
-    if (!roomId) {
-      this.fail(client, 'invalid', 'Ожидается roomId');
+  async handleMessage(
+    @MessageBody() body: unknown,
+    @ConnectedSocket() client: Socket,
+  ): Promise<void> {
+    const user = readUser(client);
+    if (!user) {
       return;
     }
+
+    const { roomId, text } = readMessage(body);
+    if (!roomId) {
+      return this.fail(client, 'invalid', 'Ожидается roomId');
+    }
+
+    const cleanText = text.trim();
     if (!cleanText) {
-      this.fail(client, 'invalid', 'Сообщение не может быть пустым');
-      return;
+      return this.fail(client, 'invalid', 'Сообщение не может быть пустым');
     }
     if (cleanText.length > Limits.messageMax) {
-      this.fail(client, 'invalid', `Максимум ${Limits.messageMax} символов`);
-      return;
+      return this.fail(client, 'invalid', `Максимум ${Limits.messageMax} символов`);
     }
-    if (!this.roomsService.isMember(roomId, user.id)) {
-      this.fail(client, 'forbidden', 'Ты не участник этого чата');
-      return;
+
+    if (!(await this.roomsService.isMember(roomId, user.id))) {
+      return this.fail(client, 'forbidden', 'Ты не участник этого чата');
     }
-    const saved = this.messagesService.create({
+
+    const saved = await this.messagesService.create({
       roomId,
       authorId: user.id,
       text: cleanText,
     });
+
+    // Рассылаем всем в комнате, включая отправителя: id и время приходят с сервера.
     this.server.to(roomId).emit(WsEvents.MessageNew, saved);
   }
 
@@ -114,8 +150,19 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
   }
 }
 
+function readToken(socket: Socket): string | null {
+  const token = socket.handshake.auth?.token;
+  return typeof token === 'string' && token.length > 0 ? token : null;
+}
+
+function readUser(client: Socket): AuthUser | null {
+  return (client.data.user as AuthUser | undefined) ?? null;
+}
+
 function readRoomId(body: unknown): string | null {
-  if (typeof body === 'string') return body;
+  if (typeof body === 'string') {
+    return body;
+  }
   if (body && typeof body === 'object' && 'roomId' in body) {
     const { roomId } = body as { roomId?: unknown };
     return typeof roomId === 'string' ? roomId : null;
@@ -124,7 +171,9 @@ function readRoomId(body: unknown): string | null {
 }
 
 function readMessage(body: unknown): { roomId: string | null; text: string } {
-  if (!body || typeof body !== 'object') return { roomId: null, text: '' };
+  if (!body || typeof body !== 'object') {
+    return { roomId: null, text: '' };
+  }
   const { roomId, text } = body as Partial<SendMessagePayload>;
   return {
     roomId: typeof roomId === 'string' ? roomId : null,
