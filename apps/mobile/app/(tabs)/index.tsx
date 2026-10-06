@@ -29,11 +29,10 @@ export default function ChatsScreen() {
   const [filter, setFilter] = useState('Все');
   const [query, setQuery] = useState('');
   const [modalVisible, setModalVisible] = useState(false);
-  const { chats, loading, error, unreadCount } = useChats();
+  const { chats, loading, error } = useChats();
 
   const filtered = useMemo(() => {
     let list = chats;
-    if (filter === 'Непрочитанные') list = list.filter((c) => c.unread);
     if (filter === 'Группы') list = list.filter((c) => c.isGroup);
     if (filter === 'Личные') list = list.filter((c) => !c.isGroup);
     if (query.trim()) {
@@ -67,7 +66,7 @@ export default function ChatsScreen() {
               ? 'загрузка…'
               : error
               ? error
-              : `${unreadCount} непрочитанных чата`}
+              : `${chats.length} чатов`}
           </Text>
         </View>
         <Pressable hitSlop={10} onPress={() => router.push('/settings')}>
@@ -104,10 +103,12 @@ export default function ChatsScreen() {
         <FlatList
           data={filtered}
           keyExtractor={(i) => i.id}
-          renderItem={({ item, index }) => (
+          renderItem={({ item }) => (
             <ChatListItem
-              {...item}
-              delay={index * 40}
+              initials={item.initials}
+              name={item.name}
+              preview={item.preview}
+              time={item.time}
               onPress={() => router.push(`/chat/${item.id}`)}
             />
           )}

@@ -17,11 +17,7 @@ export interface ChatPreview {
   name: string;
   preview: string;
   time: string;
-  unread?: number;
-  online?: boolean;
-  muted?: boolean;
-  avatarColor?: string;
-  isGroup?: boolean;
+  isGroup: boolean;
 }
 
 export interface ChatMessage {
@@ -33,26 +29,58 @@ export interface ChatMessage {
   date?: string;
 }
 
-/** Room (сервер) → ChatPreview (UI). */
+/** Первые 1–2 буквы для аватара. */
+function toInitials(source: string): string {
+  const parts = source.split(/[\s_.-]+/).filter(Boolean);
+  if (parts.length === 0) return '?';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return (parts[0][0] + parts[1][0]).toUpperCase();
+}
+
+/**
+ * Room (сервер) → ChatPreview (UI).
+ * Имя: у лички — @username собеседника, у general — name комнаты.
+ * Превью: текст последнего сообщения. Время: когда оно отправлено.
+ */
 function roomToPreview(room: Room): ChatPreview {
   const isPrivate = room.type === 'private';
-  const name = room.name ?? (isPrivate ? 'Личка' : 'Чат');
-  const initials = name
-    .split(' ')
-    .map((w) => w[0])
-    .filter(Boolean)
-    .slice(0, 2)
-    .join('')
-    .toUpperCase();
+
+  const name = isPrivate
+    ? room.peer?.username ?? 'Личка'
+    : room.name ?? 'Чат';
+
+  const preview = room.lastMessage?.text ?? 'Нет сообщений';
+
+  const time = room.lastMessage
+    ? formatPreviewTime(room.lastMessage.createdAt)
+    : '';
 
   return {
     id: room.id,
-    initials: initials || '?',
+    initials: toInitials(name),
     name,
-    preview: '', // ждём lastMessage
-    time: '',
+    preview,
+    time,
     isGroup: !isPrivate,
   };
+}
+
+/** Короткий формат времени для списка: сегодня — HH:MM, иначе — дата. */
+function formatPreviewTime(iso: string): string {
+  const d = new Date(iso);
+  const now = new Date();
+  const sameDay =
+    d.getFullYear() === now.getFullYear() &&
+    d.getMonth() === now.getMonth() &&
+    d.getDate() === now.getDate();
+
+  if (sameDay) {
+    return `${d.getHours().toString().padStart(2, '0')}:${d
+      .getMinutes()
+      .toString()
+      .padStart(2, '0')}`;
+  }
+  return d.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' });
 }
 
 function formatTime(iso: string): string {
@@ -104,9 +132,7 @@ export function useChats() {
     load();
   }, [load]);
 
-  const unreadCount = chats.filter((c) => c.unread).length;
-
-  return { chats, loading, error, unreadCount, reload: load };
+  return { chats, loading, error, reload: load };
 }
 
 // --- Открытый чат: история + сокет ---
@@ -131,12 +157,10 @@ export function useChatMessages(chatId: string) {
         const me = await getUser<{ id: string }>();
         const myId = me?.id ?? '';
 
-        // 1. Метаданные комнаты (403, если не участник)
         const room = await apiRequest<Room>(`/rooms/${chatId}`, { token });
         if (!mounted) return;
         setChat(room);
 
-        // 2. История с сервера — источник правды
         const page = await apiRequest<MessagePage>(
           `/rooms/${chatId}/messages?limit=50`,
           { token },
@@ -144,7 +168,6 @@ export function useChatMessages(chatId: string) {
         if (!mounted) return;
         setMessages(page.messages.map((m) => toChatMessage(m, myId)));
 
-        // 3. Сокет для новых сообщений
         const socket = connectSocket(token);
         socketRef.current = socket;
         socket.emit(WsEvents.RoomJoin, chatId);

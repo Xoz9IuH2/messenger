@@ -37,15 +37,6 @@ export const RoomType = {
 
 export type RoomType = (typeof RoomType)[keyof typeof RoomType];
 
-export interface Room {
-  id: string;
-  type: RoomType;
-  /** У `general` — название комнаты, у лички — null. */
-  name: string | null;
-  createdById: string | null;
-  createdAt: string;
-}
-
 export const MemberRole = {
   Owner: 'owner',
   Member: 'member',
@@ -59,6 +50,47 @@ export interface RoomMember {
   username: string;
   role: MemberRole;
   joinedAt: string;
+}
+
+/** Собеседник по личке. У общей комнаты собеседника нет — там null. */
+export interface RoomPeer {
+  id: string;
+  username: string;
+}
+
+/**
+ * Последнее сообщение чата — урезанное, для списка чатов.
+ * Полная версия сообщения — это Message.
+ */
+export interface RoomLastMessage {
+  id: string;
+  text: string;
+  createdAt: string; // ISO-строка
+  authorUsername: string;
+}
+
+/**
+ * Чат так, как его видит клиент в списке чатов.
+ * Порядок: сначала чаты с более новым последним сообщением,
+ * чаты без сообщений — внизу, от новых к старым.
+ */
+export interface Room {
+  id: string;
+  type: RoomType;
+  /** У `general` — название комнаты, у лички — null. */
+  name: string | null;
+  createdById: string | null;
+  createdAt: string;
+  /** Для `private` — второй участник, для `general` — null. */
+  peer: RoomPeer | null;
+  /** Последнее видимое сообщение или null, если чат пустой. */
+  lastMessage: RoomLastMessage | null;
+}
+
+/** Публичные данные пользователя — без пароля и без даты регистрации. */
+export interface UserPreview {
+  id: string;
+  username: string;
 }
 
 // --- WebSocket-события (имена каналов) ---
@@ -102,6 +134,9 @@ export const Limits = {
   messageMax: 4000,
   historyDefaultLimit: 50,
   historyMaxLimit: 100,
+  /** Поиск людей: меньше двух символов искать бессмысленно. */
+  searchMinQuery: 2,
+  searchMaxResults: 20,
 } as const;
 
 // --- Ответы API ---
