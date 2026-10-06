@@ -36,7 +36,7 @@ import { validateEnv } from './config/env.validation.js';
         type: 'postgres',
         url: config.get<string>('DATABASE_URL'),
         // Схему синхронизируем только на своей машине (DB_SYNCHRONIZE в .env).
-        // В проде — миграции: pnpm --filter @messenger/api typeorm migration:run
+        // В проде — миграции: pnpm --filter @messenger/api migration:run
         synchronize: config.get<string>('DB_SYNCHRONIZE') === 'true',
         autoLoadEntities: true,
         logging: config.get<string>('DB_LOGGING') === 'true',

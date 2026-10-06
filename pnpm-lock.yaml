@@ -169,6 +169,9 @@ importers:
       class-validator:
         specifier: ^0.14.4
         version: 0.14.4
+      dotenv:
+        specifier: ^16.4.5
+        version: 16.6.1
       pg:
         specifier: ^8.23.0
         version: 8.23.0

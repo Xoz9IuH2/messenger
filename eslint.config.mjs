@@ -9,14 +9,19 @@ export default tseslint.config(
     ignores: ['**/dist/**', '**/node_modules/**', '**/*.tsbuildinfo'],
   },
   js.configs.recommended,
+  ...tseslint.configs.recommended,
+  // Скрипты (.mjs/.cjs) из apps/api/scripts выполняются в Node: console, process,
+  // fetch и таймеры — глобалы окружения, а не опечатки. В .cjs require — это
+  // способ подключить модуль, а не нарушение стиля (там вообще нет import).
+  // Блок стоит после tseslint.configs.recommended: иначе его rules перебивают.
   {
-    // Скрипты (.mjs) из apps/api/scripts выполняются в Node: console, process,
-    // fetch и таймеры — глобалы окружения, а не опечатки.
-    files: ['**/*.mjs'],
+    files: ['**/*.mjs', '**/*.cjs'],
     languageOptions: {
       globals: globals.node,
     },
+    rules: {
+      '@typescript-eslint/no-require-imports': 'off',
+    },
   },
-  ...tseslint.configs.recommended,
   prettier,
 );
