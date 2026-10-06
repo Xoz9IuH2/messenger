@@ -25,7 +25,8 @@ interface LastMessageRow {
   id: string;
   roomId: string;
   text: string;
-  createdAt: Date;
+  // Сырое значение драйвера: pg отдаёт timestamp строкой, поэтому Date напрямую не зовём.
+  createdAt: string | Date;
   authorUsername: string;
 }
 
@@ -176,7 +177,7 @@ export class RoomsService implements OnApplicationBootstrap {
       result.set(row.roomId, {
         id: row.id,
         text: row.text,
-        createdAt: row.createdAt.toISOString(),
+        createdAt: new Date(row.createdAt).toISOString(),
         authorUsername: row.authorUsername,
       });
     }
