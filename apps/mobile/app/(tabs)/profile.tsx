@@ -25,7 +25,7 @@ export default function ProfileScreen() {
 
   if (loading) {
     return (
-      <SafeAreaView style={styles.safe} edges={['top']}>
+      <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
         <View style={styles.center}>
           <ActivityIndicator color={colors.primary} />
         </View>
@@ -35,7 +35,7 @@ export default function ProfileScreen() {
 
   if (!data) {
     return (
-      <SafeAreaView style={styles.safe} edges={['top']}>
+      <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
         <View style={styles.center}>
           <Text style={styles.emptyText}>Не удалось загрузить профиль</Text>
         </View>
@@ -53,7 +53,7 @@ export default function ProfileScreen() {
   });
 
   return (
-    <SafeAreaView style={styles.safe} edges={['top']}>
+    <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
       <View style={styles.header}>
         <Text style={styles.headerTitle}>Профиль</Text>
       </View>

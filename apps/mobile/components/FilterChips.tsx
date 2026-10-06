@@ -6,7 +6,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { colors } from '../theme/colors';
 
-const FILTERS = ['Все', 'Личные', 'Группы', 'Непрочитанные'];
+const FILTERS = ['Все', 'Личные', 'Группы'];
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 

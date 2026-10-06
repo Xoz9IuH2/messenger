@@ -6,6 +6,8 @@ import {
   FlatList,
   Pressable,
   ActivityIndicator,
+  KeyboardAvoidingView,
+  Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -41,78 +43,85 @@ export default function ChatScreen() {
     .toUpperCase();
 
   return (
-    <SafeAreaView style={styles.safe} edges={['top']}>
-      <View style={styles.header}>
-        <Pressable
-          onPress={() => {
-            if (router.canGoBack()) router.back();
-            else router.replace('/(tabs)');
-          }}
-          hitSlop={10}
-          style={styles.back}
-        >
-          <Ionicons name="chevron-back" size={26} color={colors.textPrimary} />
-        </Pressable>
+    <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
+      <KeyboardAvoidingView
+        style={styles.flex}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      >
+        <View style={styles.header}>
+          <Pressable
+            onPress={() => {
+              if (router.canGoBack()) router.back();
+              else router.replace('/(tabs)');
+            }}
+            hitSlop={10}
+            style={styles.back}
+          >
+            <Ionicons name="chevron-back" size={26} color={colors.textPrimary} />
+          </Pressable>
 
-        <Avatar initials={initials || '?'} size={40} />
+          <Avatar initials={initials || '?'} size={40} />
 
-        <View style={{ flex: 1, marginLeft: 10 }}>
-          <Text style={styles.name} numberOfLines={1}>
-            {roomTitle}
-          </Text>
-          <Text style={styles.status}>
-            {chat?.type === 'private' ? 'личный чат' : 'общий чат'}
-          </Text>
+          <View style={{ flex: 1, marginLeft: 10 }}>
+            <Text style={styles.name} numberOfLines={1}>
+              {roomTitle}
+            </Text>
+            <Text style={styles.status}>
+              {chat?.type === 'private' ? 'личный чат' : 'общий чат'}
+            </Text>
+          </View>
+
+          <Pressable hitSlop={10} style={styles.callBtn}>
+            <Ionicons name="call-outline" size={22} color={colors.primary} />
+          </Pressable>
         </View>
 
-        <Pressable hitSlop={10} style={styles.callBtn}>
-          <Ionicons name="call-outline" size={22} color={colors.primary} />
-        </Pressable>
-      </View>
-
-      {error ? (
-        <View style={styles.center}>
-          <Ionicons
-            name="lock-closed-outline"
-            size={44}
-            color={colors.textMuted}
-          />
-          <Text style={styles.errorText}>{error}</Text>
-        </View>
-      ) : loading ? (
-        <View style={styles.center}>
-          <ActivityIndicator color={colors.primary} />
-        </View>
-      ) : (
-        <FlatList
-          ref={listRef}
-          data={messages}
-          keyExtractor={(m) => m.id}
-          renderItem={({ item }) => (
-            <MessageBubble
-              text={item.text}
-              time={item.time}
-              outgoing={item.outgoing}
-              authorUsername={item.authorUsername}
+        {error ? (
+          <View style={styles.center}>
+            <Ionicons
+              name="lock-closed-outline"
+              size={44}
+              color={colors.textMuted}
             />
-          )}
-          contentContainerStyle={styles.list}
-          showsVerticalScrollIndicator={false}
-          ListEmptyComponent={
-            <View style={styles.center}>
-              <Text style={styles.emptyText}>Сообщений пока нет</Text>
-            </View>
-          }
-        />
-      )}
+            <Text style={styles.errorText}>{error}</Text>
+          </View>
+        ) : loading ? (
+          <View style={styles.center}>
+            <ActivityIndicator color={colors.primary} />
+          </View>
+        ) : (
+          <FlatList
+            ref={listRef}
+            data={messages}
+            keyExtractor={(m) => m.id}
+            renderItem={({ item }) => (
+              <MessageBubble
+                text={item.text}
+                time={item.time}
+                outgoing={item.outgoing}
+                authorUsername={item.authorUsername}
+              />
+            )}
+            contentContainerStyle={styles.list}
+            showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+            ListEmptyComponent={
+              <View style={styles.center}>
+                <Text style={styles.emptyText}>Сообщений пока нет</Text>
+              </View>
+            }
+          />
+        )}
 
-      <MessageInput onSend={handleSend} />
+        <MessageInput onSend={handleSend} />
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: colors.bgLight },
+  flex: { flex: 1 },
   header: {
     flexDirection: 'row',
     alignItems: 'center',

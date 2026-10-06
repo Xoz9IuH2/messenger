@@ -17,7 +17,7 @@ export default function WalletScreen() {
   if (!data) return <SafeAreaView style={styles.safe} />;
 
   return (
-    <SafeAreaView style={styles.safe} edges={['top']}>
+    <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
       <View style={styles.header}>
         <Pressable hitSlop={10}>
           <Ionicons name="chevron-back" size={24} color={colors.textPrimary} />

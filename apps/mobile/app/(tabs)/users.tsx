@@ -1,16 +1,16 @@
 import { View, Text, StyleSheet } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { useContacts } from '../../hooks/useContacts';
+import { useUsers } from '../../hooks/useUsers';
 import { colors } from '../../theme/colors';
 
-export default function ContactsScreen() {
-  const { unavailable, message } = useContacts();
+export default function UsersScreen() {
+  const { unavailable, message } = useUsers();
 
   return (
-    <SafeAreaView style={styles.safe} edges={['top']}>
+    <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
       <View style={styles.header}>
-        <Text style={styles.title}>Контакты</Text>
+        <Text style={styles.title}>Пользователи</Text>
       </View>
 
       {unavailable ? (

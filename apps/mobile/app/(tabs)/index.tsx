@@ -57,7 +57,7 @@ export default function ChatsScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.safe} edges={['top']}>
+    <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
       <View style={styles.header}>
         <View>
           <Text style={styles.title}>Aurora</Text>
