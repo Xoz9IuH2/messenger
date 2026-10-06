@@ -17,7 +17,13 @@ interface Props {
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
-export function ChatListItem({ initials, name, preview, time, onPress }: Props) {
+export function ChatListItem({
+  initials,
+  name,
+  preview,
+  time,
+  onPress,
+}: Props) {
   const scale = useSharedValue(1);
   const animStyle = useAnimatedStyle(() => ({
     transform: [{ scale: scale.value }],
@@ -31,7 +37,6 @@ export function ChatListItem({ initials, name, preview, time, onPress }: Props) 
       style={[styles.container, animStyle]}
     >
       <Avatar initials={initials} />
-
       <View style={styles.body}>
         <View style={styles.row}>
           <Text style={styles.name} numberOfLines={1}>
@@ -39,7 +44,6 @@ export function ChatListItem({ initials, name, preview, time, onPress }: Props) 
           </Text>
           {!!time && <Text style={styles.time}>{time}</Text>}
         </View>
-
         <View style={styles.row}>
           <Text style={styles.preview} numberOfLines={1}>
             {preview}

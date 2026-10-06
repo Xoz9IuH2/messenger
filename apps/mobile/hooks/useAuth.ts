@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { router } from 'expo-router';
 import { apiRequest } from '../lib/api';
 import { saveToken, saveUser, removeToken } from '../lib/auth-storage';
+import { emitAuthChanged } from '../lib/auth-events';
 import type { LoginResponse, AuthUser } from '@messenger/shared';
 
 export function useAuth() {
@@ -18,6 +19,7 @@ export function useAuth() {
       });
       await saveToken(res.accessToken);
       await saveUser(res.user);
+      emitAuthChanged();
       return res;
     } catch (e: any) {
       setError(e.message ?? 'Ошибка входа');
@@ -46,6 +48,7 @@ export function useAuth() {
 
   const logout = async () => {
     await removeToken();
+    emitAuthChanged();
     router.replace('/auth/login');
   };
 

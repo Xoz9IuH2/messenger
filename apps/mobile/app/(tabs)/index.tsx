@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import {
   View,
   Text,
@@ -14,13 +14,13 @@ import Animated, {
   useSharedValue,
   withSpring,
 } from 'react-native-reanimated';
+import { useFocusEffect, router } from 'expo-router';
 import { SearchBar } from '../../components/SearchBar';
 import { FilterChips } from '../../components/FilterChips';
 import { ChatListItem } from '../../components/ChatListItem';
 import { NewDirectChatModal } from '../../components/NewDirectChatModal';
-import { useChats } from '../../hooks/useChats';
+import { useChats } from '../../lib/chats-context';
 import { colors, shadows } from '../../theme/colors';
-import { router } from 'expo-router';
 import type { Room } from '@messenger/shared';
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
@@ -29,7 +29,14 @@ export default function ChatsScreen() {
   const [filter, setFilter] = useState('Все');
   const [query, setQuery] = useState('');
   const [modalVisible, setModalVisible] = useState(false);
-  const { chats, loading, error } = useChats();
+  const { chats, loading, error, reload } = useChats();
+
+  // При возврате на вкладку — тихо обновляем список
+  useFocusEffect(
+    useCallback(() => {
+      reload(true);
+    }, [reload]),
+  );
 
   const filtered = useMemo(() => {
     let list = chats;

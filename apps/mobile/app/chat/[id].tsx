@@ -31,7 +31,9 @@ export default function ChatScreen() {
   };
 
   const roomTitle = chat
-    ? chat.name ?? (chat.type === 'private' ? 'Личка' : 'Чат')
+    ? chat.type === 'private'
+      ? chat.peer?.username ?? 'Личка'
+      : chat.name ?? 'Чат'
     : 'Чат';
 
   const initials = roomTitle

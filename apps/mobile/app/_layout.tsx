@@ -4,6 +4,10 @@ import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { View, ActivityIndicator, StyleSheet } from 'react-native';
 import { getToken } from '../lib/auth-storage';
+import { onAuthChanged } from '../lib/auth-events';
+import { connectSocket, disconnectSocket } from '../lib/socket';
+import { useGlobalChatEvents } from '../hooks/useGlobalChatEvents';
+import { ChatsProvider } from '../lib/chats-context';
 import { colors } from '../theme/colors';
 
 export default function RootLayout() {
@@ -11,23 +15,40 @@ export default function RootLayout() {
   const [ready, setReady] = useState(false);
   const [authed, setAuthed] = useState(false);
 
-  // Проверяем токен при старте и при каждой смене навигации
   useEffect(() => {
     let mounted = true;
 
-    (async () => {
+    const check = async () => {
       const token = await getToken();
       if (!mounted) return;
       setAuthed(!!token);
       setReady(true);
-    })();
+    };
+
+    check();
+    const unsub = onAuthChanged(check);
 
     return () => {
       mounted = false;
+      unsub();
     };
   }, [segments]);
 
-  // Редирект в зависимости от авторизации
+  useEffect(() => {
+    if (!ready) return;
+
+    if (authed) {
+      (async () => {
+        const token = await getToken();
+        if (token) connectSocket(token);
+      })();
+    } else {
+      disconnectSocket();
+    }
+  }, [ready, authed]);
+
+  useGlobalChatEvents();
+
   useEffect(() => {
     if (!ready) return;
 
@@ -40,7 +61,6 @@ export default function RootLayout() {
     }
   }, [ready, authed, segments]);
 
-  // Пока проверяем токен — показываем сплэш
   if (!ready) {
     return (
       <View style={styles.splash}>
@@ -52,7 +72,9 @@ export default function RootLayout() {
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <StatusBar style="dark" />
-      <Stack screenOptions={{ headerShown: false }} />
+      <ChatsProvider>
+        <Stack screenOptions={{ headerShown: false }} />
+      </ChatsProvider>
     </GestureHandlerRootView>
   );
 }
