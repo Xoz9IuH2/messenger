@@ -3,6 +3,7 @@ import { apiRequest } from '../lib/api';
 import { getSocket } from '../lib/socket';
 import { onSocketReady } from '../lib/socket-events';
 import { getToken, getUser } from '../lib/auth-storage';
+import { setActiveChat } from '../lib/active-chat';
 import {
   WsEvents,
   type Message,
@@ -19,6 +20,7 @@ export interface ChatPreview {
   preview: string;
   time: string;
   isGroup: boolean;
+  justUpdated?: boolean;
 }
 
 export interface ChatMessage {
@@ -37,7 +39,7 @@ function toInitials(source: string): string {
   return (parts[0][0] + parts[1][0]).toUpperCase();
 }
 
-function roomToPreview(room: Room): ChatPreview {
+function roomToPreview(room: Room, justUpdated = false): ChatPreview {
   const isPrivate = room.type === 'private';
 
   const name = isPrivate
@@ -57,6 +59,7 @@ function roomToPreview(room: Room): ChatPreview {
     preview,
     time,
     isGroup: !isPrivate,
+    justUpdated,
   };
 }
 
@@ -102,55 +105,51 @@ export function useChats() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  // Храним ID комнат, в которые вошли, чтобы не дублировать join
   const joinedRooms = useRef<Set<string>>(new Set());
+  // Таймеры снятия подсветки по каждому roomId
+  const highlightTimers = useRef<Map<string, ReturnType<typeof setTimeout>>>(
+    new Map(),
+  );
 
-  const load = useCallback(async (silent = false) => {
-    console.log('[useChats] load start, silent:', silent);
-    if (!silent) setLoading(true);
-    setError(null);
-    try {
-      const token = await getToken();
-      if (!token) {
-        setChats([]);
-        setError('Нужно войти');
-        return;
-      }
-      const rooms = await apiRequest<Room[]>('/rooms', { token });
-      console.log(
-        '[useChats] rooms from server:',
-        rooms.map((r) => ({
-          id: r.id,
-          type: r.type,
-          peer: r.peer?.username,
-          lastMessage: r.lastMessage?.text,
-        })),
-      );
-      const visible = rooms.filter(
-        (r) => !(r.type === 'private' && r.peer === null),
-      );
-      console.log('[useChats] visible after filter:', visible.length);
-      setChats(visible.map(roomToPreview));
+  const load = useCallback(
+    async (silent = false, highlightRoomId?: string) => {
+      if (!silent) setLoading(true);
+      setError(null);
+      try {
+        const token = await getToken();
+        if (!token) {
+          setChats([]);
+          setError('Нужно войти');
+          return;
+        }
+        const rooms = await apiRequest<Room[]>('/rooms', { token });
+        const visible = rooms.filter(
+          (r) => !(r.type === 'private' && r.peer === null),
+        );
+        setChats(
+          visible.map((r) => roomToPreview(r, r.id === highlightRoomId)),
+        );
 
-      // Подписываемся на все комнаты, чтобы получать message:new
-      const socket = getSocket();
-      if (socket) {
-        for (const room of visible) {
-          if (!joinedRooms.current.has(room.id)) {
-            socket.emit(WsEvents.RoomJoin, room.id);
-            joinedRooms.current.add(room.id);
-            console.log('[useChats] room:join', room.id);
+        // Подписываемся на все комнаты, чтобы получать message:new
+        const socket = getSocket();
+        if (socket) {
+          for (const room of visible) {
+            if (!joinedRooms.current.has(room.id)) {
+              socket.emit(WsEvents.RoomJoin, room.id);
+              joinedRooms.current.add(room.id);
+            }
           }
         }
+      } catch (e: any) {
+        console.log('[useChats] load error:', e.message);
+        setError(e.message ?? 'Не удалось загрузить чаты');
+        setChats([]);
+      } finally {
+        if (!silent) setLoading(false);
       }
-    } catch (e: any) {
-      console.log('[useChats] load error:', e.message);
-      setError(e.message ?? 'Не удалось загрузить чаты');
-      setChats([]);
-    } finally {
-      if (!silent) setLoading(false);
-    }
-  }, []);
+    },
+    [],
+  );
 
   useEffect(() => {
     load();
@@ -162,27 +161,37 @@ export function useChats() {
     const tryAttach = () => {
       if (detach) return;
       const socket = getSocket();
-      if (!socket) {
-        console.log('[useChats] socket not ready yet, waiting…');
-        return;
-      }
-
-      console.log('[useChats] attached to socket');
+      if (!socket) return;
 
       const handler = (m: Message) => {
-        console.log('[useChats] message:new →', m.roomId, m.text.slice(0, 30));
-        // Убеждаемся, что мы в комнате, если нет — заходим
+        // Убеждаемся, что мы в комнате
         if (!joinedRooms.current.has(m.roomId)) {
           socket.emit(WsEvents.RoomJoin, m.roomId);
           joinedRooms.current.add(m.roomId);
         }
-        load(true);
+
+        // Перезагружаем список, подсвечивая нужную комнату
+        load(true, m.roomId);
+
+        // Снимаем подсветку через 2 сек
+        const existing = highlightTimers.current.get(m.roomId);
+        if (existing) clearTimeout(existing);
+
+        const timer = setTimeout(() => {
+          setChats((prev) =>
+            prev.map((c) =>
+              c.id === m.roomId ? { ...c, justUpdated: false } : c,
+            ),
+          );
+          highlightTimers.current.delete(m.roomId);
+        }, 2000);
+
+        highlightTimers.current.set(m.roomId, timer);
       };
 
       socket.on(WsEvents.MessageNew, handler);
 
       detach = () => {
-        console.log('[useChats] detached from socket');
         socket.off(WsEvents.MessageNew, handler);
         detach = null;
       };
@@ -194,6 +203,9 @@ export function useChats() {
     return () => {
       unsub();
       detach?.();
+      // Чистим все таймеры
+      highlightTimers.current.forEach((t) => clearTimeout(t));
+      highlightTimers.current.clear();
     };
   }, [load]);
 
@@ -212,7 +224,9 @@ export function useChatMessages(chatId: string) {
   useEffect(() => {
     let mounted = true;
 
-    // Ссылки на конкретные обработчики — чтобы отписаться только от них
+    // Сообщаем глобально, что открыт этот чат — чтобы не играл звук
+    setActiveChat(chatId);
+
     let handleNew: ((m: Message) => void) | null = null;
     let handleError: ((err: WsError) => void) | null = null;
 
@@ -263,6 +277,9 @@ export function useChatMessages(chatId: string) {
 
     return () => {
       mounted = false;
+      // Сбрасываем активный чат — звук снова будет играть
+      setActiveChat(null);
+
       const socket = socketRef.current;
       if (socket) {
         if (handleNew) socket.off(WsEvents.MessageNew, handleNew);

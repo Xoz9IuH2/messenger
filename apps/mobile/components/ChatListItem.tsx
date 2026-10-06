@@ -1,8 +1,11 @@
+import { useEffect } from 'react';
 import { StyleSheet, Text, View, Pressable } from 'react-native';
 import Animated, {
   useAnimatedStyle,
   useSharedValue,
   withSpring,
+  withTiming,
+  interpolateColor,
 } from 'react-native-reanimated';
 import { Avatar } from './Avatar';
 import { colors } from '../theme/colors';
@@ -12,6 +15,7 @@ interface Props {
   name: string;
   preview: string;
   time: string;
+  justUpdated?: boolean;
   onPress?: () => void;
 }
 
@@ -22,11 +26,26 @@ export function ChatListItem({
   name,
   preview,
   time,
+  justUpdated,
   onPress,
 }: Props) {
   const scale = useSharedValue(1);
+  const highlight = useSharedValue(0);
+
+  useEffect(() => {
+    if (justUpdated) {
+      highlight.value = 1;
+      highlight.value = withTiming(0, { duration: 1500 });
+    }
+  }, [justUpdated, highlight]);
+
   const animStyle = useAnimatedStyle(() => ({
     transform: [{ scale: scale.value }],
+    backgroundColor: interpolateColor(
+      highlight.value,
+      [0, 1],
+      ['rgba(124, 58, 237, 0)', 'rgba(124, 58, 237, 0.12)'],
+    ),
   }));
 
   return (
@@ -45,7 +64,10 @@ export function ChatListItem({
           {!!time && <Text style={styles.time}>{time}</Text>}
         </View>
         <View style={styles.row}>
-          <Text style={styles.preview} numberOfLines={1}>
+          <Text
+            style={[styles.preview, justUpdated && styles.previewNew]}
+            numberOfLines={1}
+          >
             {preview}
           </Text>
         </View>
@@ -59,6 +81,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     paddingVertical: 12,
+    paddingHorizontal: 8,
+    borderRadius: 12,
     gap: 12,
   },
   body: { flex: 1, gap: 3 },
@@ -71,4 +95,5 @@ const styles = StyleSheet.create({
   name: { fontSize: 16, fontWeight: '600', color: colors.textPrimary, flex: 1 },
   time: { fontSize: 12, color: colors.textMuted },
   preview: { fontSize: 14, color: colors.textMuted, flex: 1 },
+  previewNew: { color: colors.textPrimary, fontWeight: '600' },
 });

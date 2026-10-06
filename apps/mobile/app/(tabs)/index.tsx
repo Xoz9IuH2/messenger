@@ -31,7 +31,6 @@ export default function ChatsScreen() {
   const [modalVisible, setModalVisible] = useState(false);
   const { chats, loading, error, reload } = useChats();
 
-  // При возврате на вкладку — тихо обновляем список
   useFocusEffect(
     useCallback(() => {
       reload(true);
@@ -116,6 +115,7 @@ export default function ChatsScreen() {
               name={item.name}
               preview={item.preview}
               time={item.time}
+              justUpdated={item.justUpdated}
               onPress={() => router.push(`/chat/${item.id}`)}
             />
           )}
