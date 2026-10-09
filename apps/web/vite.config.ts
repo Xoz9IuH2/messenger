@@ -5,7 +5,10 @@ import { fileURLToPath } from 'node:url';
 
 const rootDir = dirname(fileURLToPath(import.meta.url));
 
-const API_TARGET = 'http://185.65.200.135:8080';
+// Куда проксировать /auth, /rooms, /socket.io в dev-режиме.
+// По умолчанию — прод (так работала демка), локально перекрыть:
+//   VITE_API_TARGET=http://127.0.0.1:3000 pnpm --filter @messenger/web dev
+const API_TARGET = process.env.VITE_API_TARGET ?? 'http://185.65.200.135:8080';
 
 export default defineConfig({
   base: './',
