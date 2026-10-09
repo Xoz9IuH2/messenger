@@ -1,6 +1,11 @@
 import { FormEvent, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Limits, type AuthCredentials, type LoginResponse, type User } from '@messenger/shared';
+import {
+  Limits,
+  type AuthCredentials,
+  type LoginResponse,
+  type User,
+} from '@messenger/shared';
 import { apiRequest } from '../lib/api';
 import { saveSession } from '../lib/session';
 
@@ -13,26 +18,50 @@ export function AuthPage({ mode, onAuthed }: AuthPageProps) {
   const navigate = useNavigate();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [password2, setPassword2] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+
   const isRegister = mode === 'register';
 
   async function submit(event: FormEvent) {
     event.preventDefault();
     setError(null);
+
+    const cleanUsername = username.trim().replace(/^@+/, '');
+
+    if (cleanUsername.length < Limits.usernameMin) {
+      setError(`Имя должно быть от ${Limits.usernameMin} символов`);
+      return;
+    }
+    if (password.length < Limits.passwordMin) {
+      setError(`Пароль должен быть от ${Limits.passwordMin} символов`);
+      return;
+    }
+    if (isRegister && password !== password2) {
+      setError('Пароли не совпадают');
+      return;
+    }
+
     setLoading(true);
     try {
-      const credentials = { username, password } satisfies AuthCredentials;
+      const credentials: AuthCredentials = {
+        username: cleanUsername,
+        password,
+      };
+
       if (isRegister) {
         await apiRequest<User>('/auth/register', {
           method: 'POST',
           body: JSON.stringify(credentials),
         });
       }
+
       const session = await apiRequest<LoginResponse>('/auth/login', {
         method: 'POST',
         body: JSON.stringify(credentials),
       });
+
       saveSession(session.accessToken, session.user);
       onAuthed(session.accessToken, session.user);
       navigate('/');
@@ -46,31 +75,67 @@ export function AuthPage({ mode, onAuthed }: AuthPageProps) {
   return (
     <div className="auth-screen">
       <form className="auth-card" onSubmit={submit}>
-        <h1>{isRegister ? 'Регистрация' : 'Вход'}</h1>
-        <p>Messenger — сначала аккаунт, потом чат.</p>
-        <input
-          value={username}
-          onChange={(e) => setUsername(e.target.value)}
-          placeholder={`Имя (${Limits.usernameMin}–${Limits.usernameMax} символов)`}
-          autoComplete="username"
-          aria-label="Имя пользователя"
-          minLength={Limits.usernameMin}
-          maxLength={Limits.usernameMax}
-        />
-        <input
-          type="password"
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          placeholder={`Пароль от ${Limits.passwordMin} символов`}
-          autoComplete={isRegister ? 'new-password' : 'current-password'}
-          aria-label="Пароль"
-          minLength={isRegister ? Limits.passwordMin : 1}
-          maxLength={Limits.passwordMax}
-        />
+        <div className="auth-logo">
+          <i className="fas fa-bolt" />
+        </div>
+
+        <h1>{isRegister ? 'Создать аккаунт' : 'Aurora'}</h1>
+        <p>{isRegister ? 'Присоединяйтесь к Aurora' : 'Войдите, чтобы продолжить'}</p>
+
+        <div className="auth-input">
+          <i className="fas fa-at" />
+          <input
+            value={username}
+            onChange={(e) => setUsername(e.target.value)}
+            placeholder="@username"
+            autoComplete="username"
+            aria-label="Имя пользователя"
+            minLength={Limits.usernameMin}
+            maxLength={Limits.usernameMax}
+            autoFocus
+          />
+        </div>
+
+        <div className="auth-input">
+          <i className="fas fa-lock" />
+          <input
+            type="password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            placeholder={`Пароль (от ${Limits.passwordMin} символов)`}
+            autoComplete={isRegister ? 'new-password' : 'current-password'}
+            aria-label="Пароль"
+            minLength={isRegister ? Limits.passwordMin : 1}
+            maxLength={Limits.passwordMax}
+          />
+        </div>
+
+        {isRegister ? (
+          <div className="auth-input">
+            <i className="fas fa-lock" />
+            <input
+              type="password"
+              value={password2}
+              onChange={(e) => setPassword2(e.target.value)}
+              placeholder="Повторите пароль"
+              autoComplete="new-password"
+              aria-label="Повтор пароля"
+              minLength={Limits.passwordMin}
+              maxLength={Limits.passwordMax}
+            />
+          </div>
+        ) : null}
+
         {error ? <div className="banner error">{error}</div> : null}
-        <button type="submit" disabled={loading}>
-          {loading ? 'Подождите...' : isRegister ? 'Создать аккаунт' : 'Войти'}
+
+        <button type="submit" className="auth-btn" disabled={loading}>
+          {loading
+            ? 'Подождите…'
+            : isRegister
+            ? 'Создать аккаунт'
+            : 'Войти'}
         </button>
+
         <p className="auth-switch">
           {isRegister ? (
             <>

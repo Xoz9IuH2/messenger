@@ -5,6 +5,8 @@ import { fileURLToPath } from 'node:url';
 
 const rootDir = dirname(fileURLToPath(import.meta.url));
 
+const API_TARGET = 'http://185.65.200.135:8080';
+
 export default defineConfig({
   base: './',
   plugins: [react()],
@@ -14,16 +16,18 @@ export default defineConfig({
     },
   },
   server: {
+    host: '127.0.0.1',
     port: 5173,
     strictPort: true,
     proxy: {
-      '/auth': 'http://127.0.0.1:3000',
-      '/rooms': 'http://127.0.0.1:3000',
-      '/users': 'http://127.0.0.1:3000',
-      '/crypto/markets': 'http://127.0.0.1:3000',
-      '/health': 'http://127.0.0.1:3000',
+      '/auth': { target: API_TARGET, changeOrigin: true },
+      '/rooms': { target: API_TARGET, changeOrigin: true },
+      '/users': { target: API_TARGET, changeOrigin: true },
+      '/crypto': { target: API_TARGET, changeOrigin: true },
+      '/health': { target: API_TARGET, changeOrigin: true },
       '/socket.io': {
-        target: 'http://127.0.0.1:3000',
+        target: API_TARGET,
+        changeOrigin: true,
         ws: true,
       },
     },
