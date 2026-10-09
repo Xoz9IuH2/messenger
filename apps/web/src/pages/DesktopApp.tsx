@@ -1,7 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useAuth } from '../lib/auth-context';
 import { useChats } from '../lib/chats-context';
-import { connectSocket, disconnectSocket } from '../lib/socket';
 import { WalletView } from '../views/WalletView';
 import { CryptoPage } from './CryptoPage';
 import { ChatsListView } from '../views/ChatsListView';
@@ -10,7 +9,6 @@ import { ProfileView } from '../views/ProfileView';
 import { SettingsView } from '../views/SettingsView';
 import { ChatView } from '../views/ChatView';
 import { toInitials } from '../lib/format';
-import { useGlobalChatEvents } from '../hooks/useGlobalChatEvents';
 
 
 export type ViewId =
@@ -38,22 +36,9 @@ const VIEWS: ViewDef[] = [
 ];
 
 export function DesktopApp() {
-  const { user, token, logout } = useAuth();
+  const { user, logout } = useAuth();
   const [view, setView] = useState<ViewId>('wallet');
   const { activeRoom } = useChats();
-  
-
-  useEffect(() => {
-    connectSocket(token);
-    return () => {
-      disconnectSocket();
-    };
-  }, [token]);
-
-    useGlobalChatEvents();
-
-
-  
 
   const initials = toInitials(user.username);
 
