@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { getSocket } from '../lib/socket';
-import { onSocketReady } from '../lib/socket-events';
+import { onSocketReady } from '../lib/socket';
 import { getUser } from '../lib/auth-storage';
 import { getActiveChat } from '../lib/active-chat';
 import { WsEvents, type Message } from '@messenger/shared';

@@ -1,106 +1,154 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   ScrollView,
+  Pressable,
   ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
+  Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
+import {
+  Limits,
+  RoomType,
+  type Room,
+  type UserPreview,
+} from '@messenger/shared';
 import { SearchBar } from '../../components/SearchBar';
 import { PrimaryButton } from '../../components/PrimaryButton';
-import { UserRow } from '../../components/UserRow';
-import { ConfirmModal } from '../../components/ConfirmModal';
-import {
-  useUserSearch,
-  useContacts,
-  createDirectRoom,
-  leaveContact,
-  type ContactItem,
-} from '../../hooks/useUsers';
+import { useAuth } from '../../hooks/useAuth';
+import { useChats } from '../../lib/chats-context';
+import { apiRequest } from '../../lib/api';
+import { getToken, getUser } from '../../lib/auth-storage';
+import { toInitials, formatPreviewTime, stripAt } from '../../lib/format';
 import { colors } from '../../theme/colors';
-import { errorMessage } from '../../lib/error-message';
+
+type SearchState =
+  | { kind: 'idle' }
+  | { kind: 'typing' }
+  | { kind: 'loading' }
+  | { kind: 'found'; user: UserPreview }
+  | { kind: 'not_found' }
+  | { kind: 'self' }
+  | { kind: 'error'; message: string };
 
 export default function UsersScreen() {
   const [query, setQuery] = useState('');
-  const { state: searchState } = useUserSearch(query);
-  const { contacts, loading: contactsLoading, error: contactsError, reload } =
-    useContacts();
+  const [state, setState] = useState<SearchState>({ kind: 'idle' });
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
 
-  const [pendingDelete, setPendingDelete] = useState<ContactItem | null>(null);
-  const [deleting, setDeleting] = useState(false);
-  const [deleteError, setDeleteError] = useState<string | null>(null);
-    console.log('[UsersScreen] render, contacts:', contacts.length);   // ← ЛОГ 4
+  const { user } = useAuth();
+  const { rooms, setActiveRoom, reload } = useChats();
 
+  const myUsers = rooms.filter(
+    (r) => r.type === RoomType.Private && r.peer,
+  );
 
-  const handleStartChat = useCallback(async (username: string) => {
-    setCreating(true);
-    setCreateError(null);
-    try {
-      const room = await createDirectRoom(username);
-      setQuery('');
-      router.push(`/chat/${room.id}`);
-    } catch (e: unknown) {
-      setCreateError(errorMessage(e, 'Не удалось создать чат'));
-    } finally {
-      setCreating(false);
+  const cleaned = stripAt(query);
+
+  useEffect(() => {
+    if (cleaned.length === 0) {
+      setState({ kind: 'idle' });
+      return;
     }
-  }, []);
-
-  const handleConfirmDelete = useCallback(async () => {
-    if (!pendingDelete) return;
-    setDeleting(true);
-    setDeleteError(null);
-    try {
-      await leaveContact({ id: pendingDelete.roomId });
-      setPendingDelete(null);
-      await reload();
-    } catch (e: unknown) {
-      setDeleteError(errorMessage(e, 'Не удалось удалить контакт'));
-    } finally {
-      setDeleting(false);
+    if (cleaned.length < Limits.searchMinQuery) {
+      setState({ kind: 'typing' });
+      return;
     }
-  }, [pendingDelete, reload]);
+    const myUsername = user?.username ?? '';
+    if (cleaned.toLowerCase() === myUsername.toLowerCase()) {
+      setState({ kind: 'self' });
+      return;
+    }
 
-  const searchBlock = useMemo(() => {
-    switch (searchState.kind) {
-      case 'idle':
-      case 'typing':
-        return null;
-      case 'loading':
-        return (
-          <View style={styles.stateBox}>
-            <ActivityIndicator color={colors.primary} />
-          </View>
+    setState({ kind: 'typing' });
+    let cancelled = false;
+
+    const timer = setTimeout(async () => {
+      setState({ kind: 'loading' });
+      try {
+        const users = await apiRequest<UserPreview[]>(
+          `/users?q=${encodeURIComponent(cleaned)}`,
         );
-      case 'self':
-        return <Text style={styles.hint}>Нельзя написать себе же</Text>;
-      case 'not_found':
-        return <Text style={styles.hint}>Пользователь не найден</Text>;
-      case 'error':
-        return <Text style={styles.error}>{searchState.message}</Text>;
-      case 'found':
-        return (
-          <View style={styles.foundBox}>
-            <UserRow
-              username={searchState.user.username}
-              subtitle="Нажмите, чтобы написать"
-            />
-            <PrimaryButton
-              label="Написать"
-              onPress={() => handleStartChat(searchState.user.username)}
-              loading={creating}
-            />
-            {!!createError && <Text style={styles.error}>{createError}</Text>}
-          </View>
+        if (cancelled) return;
+        if (users.length === 0) setState({ kind: 'not_found' });
+        else setState({ kind: 'found', user: users[0] });
+      } catch (err) {
+        if (cancelled) return;
+        setState({
+          kind: 'error',
+          message: err instanceof Error ? err.message : 'Ошибка поиска',
+        });
+      }
+    }, 250);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [cleaned, user?.username]);
+
+  const startChat = useCallback(
+    async (username: string) => {
+      setCreating(true);
+      setCreateError(null);
+      try {
+        const room = await apiRequest<Room>('/rooms/direct', {
+          method: 'POST',
+          body: { username },
+        });
+        await reload(room.id);
+        setActiveRoom(room);
+        setQuery('');
+        setState({ kind: 'idle' });
+        router.push(`/chat/${room.id}`);
+      } catch (err) {
+        setCreateError(
+          err instanceof Error ? err.message : 'Не удалось открыть личку',
         );
-    }
-  }, [searchState, creating, createError, handleStartChat]);
+      } finally {
+        setCreating(false);
+      }
+    },
+    [reload, setActiveRoom],
+  );
+
+  const confirmDelete = useCallback(
+    (room: Room) => {
+      const username = room.peer?.username ?? 'пользователем';
+      Alert.alert(
+        'Удалить пользователя?',
+        `Переписка с @${username} будет удалена у обоих участников.`,
+        [
+          { text: 'Отмена', style: 'cancel' },
+          {
+            text: 'Удалить',
+            style: 'destructive',
+            onPress: async () => {
+              try {
+                await apiRequest<void>(`/rooms/${room.id}`, {
+                  method: 'DELETE',
+                });
+                await reload();
+              } catch (err) {
+                Alert.alert(
+                  'Ошибка',
+                  err instanceof Error ? err.message : 'Не удалось удалить',
+                );
+              }
+            },
+          },
+        ],
+      );
+    },
+    [reload],
+  );
 
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
@@ -109,7 +157,12 @@ export default function UsersScreen() {
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
         <View style={styles.header}>
-          <Text style={styles.title}>Пользователи</Text>
+          <View>
+            <Text style={styles.title}>Пользователи</Text>
+            <Text style={styles.subtitle}>
+              Найдите собеседника по @username
+            </Text>
+          </View>
         </View>
 
         <ScrollView
@@ -117,85 +170,109 @@ export default function UsersScreen() {
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
         >
-          <Text style={styles.sectionTitle}>НАЙТИ ПОЛЬЗОВАТЕЛЯ</Text>
-          <SearchBar
-            placeholder="Введите @username"
-            value={query}
-            onChangeText={setQuery}
-          />
-          {searchBlock}
+          <View style={styles.searchWrap}>
+            <SearchBar
+              placeholder="Поиск по @username"
+              value={query}
+              onChangeText={setQuery}
+            />
+          </View>
 
-          <Text style={[styles.sectionTitle, { marginTop: 28 }]}>
-            МОИ КОНТАКТЫ
-          </Text>
-
-          {contactsLoading ? (
+          {state.kind === 'loading' ? (
             <View style={styles.stateBox}>
               <ActivityIndicator color={colors.primary} />
             </View>
-          ) : contactsError ? (
-            <Text style={styles.error}>{contactsError}</Text>
-          ) : contacts.length === 0 ? (
+          ) : state.kind === 'not_found' ? (
+            <Text style={styles.hint}>Пользователь не найден</Text>
+          ) : state.kind === 'self' ? (
+            <Text style={styles.hint}>Нельзя написать самому себе 🙃</Text>
+          ) : state.kind === 'error' ? (
+            <Text style={styles.error}>{state.message}</Text>
+          ) : state.kind === 'found' ? (
+            <View style={styles.foundBox}>
+              <View style={styles.foundRow}>
+                <View style={styles.avatar}>
+                  <Text style={styles.avatarText}>
+                    {toInitials(state.user.username)}
+                  </Text>
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.foundName}>
+                    @{state.user.username}
+                  </Text>
+                  <Text style={styles.foundHint}>
+                    Нажмите, чтобы написать
+                  </Text>
+                </View>
+              </View>
+              <PrimaryButton
+                label="Написать"
+                onPress={() => void startChat(state.user.username)}
+                loading={creating}
+              />
+              {!!createError && (
+                <Text style={styles.error}>{createError}</Text>
+              )}
+            </View>
+          ) : null}
+
+          <Text style={styles.sectionTitle}>МОИ ПОЛЬЗОВАТЕЛИ</Text>
+
+          {myUsers.length === 0 ? (
             <Text style={styles.hint}>
-              Пока ни с кем не переписывались. Найдите пользователя через поиск
-              выше.
+              Пока ни с кем не переписывались. Найдите пользователя через
+              поиск выше.
             </Text>
           ) : (
-            contacts.map((c) => (
-              <UserRow
-                key={c.roomId}
-                username={c.peer.username}
-                subtitle={c.lastMessageText || 'Нет сообщений'}
-                time={c.lastMessageAt ? formatTime(c.lastMessageAt) : ''}
-                onPress={() => router.push(`/chat/${c.roomId}`)}
-                rightAction={{
-                  icon: 'close-outline',
-                  onPress: () => setPendingDelete(c),
-                }}
-              />
-            ))
+            myUsers.map((room) => {
+              const username = room.peer?.username ?? '';
+              return (
+                <View key={room.id} style={styles.userRow}>
+                  <Pressable
+                    style={styles.userRowPress}
+                    onPress={() => {
+                      setActiveRoom(room);
+                      router.push(`/chat/${room.id}`);
+                    }}
+                  >
+                    <View style={styles.avatar}>
+                      <Text style={styles.avatarText}>
+                        {toInitials(username)}
+                      </Text>
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <View style={styles.userRowTitle}>
+                        <Text style={styles.userRowName} numberOfLines={1}>
+                          @{username}
+                        </Text>
+                        <Text style={styles.userRowTime}>
+                          {formatPreviewTime(room.lastMessage?.createdAt)}
+                        </Text>
+                      </View>
+                      <Text style={styles.userRowPreview} numberOfLines={1}>
+                        {room.lastMessage?.text ?? 'Нет сообщений'}
+                      </Text>
+                    </View>
+                  </Pressable>
+                  <Pressable
+                    hitSlop={8}
+                    onPress={() => confirmDelete(room)}
+                    style={styles.deleteBtn}
+                  >
+                    <Ionicons
+                      name="close-outline"
+                      size={22}
+                      color={colors.textMuted}
+                    />
+                  </Pressable>
+                </View>
+              );
+            })
           )}
         </ScrollView>
       </KeyboardAvoidingView>
-
-      <ConfirmModal
-        visible={!!pendingDelete}
-        title="Удалить контакт?"
-        message={
-          pendingDelete
-            ? `Переписка с @${pendingDelete.peer.username} будет удалена у обоих участников.`
-            : ''
-        }
-        error={deleteError}
-        confirmLabel="Удалить"
-        cancelLabel="Отмена"
-        destructive
-        loading={deleting}
-        onConfirm={handleConfirmDelete}
-        onCancel={() => {
-          setPendingDelete(null);
-          setDeleteError(null);
-        }}
-      />
     </SafeAreaView>
   );
-}
-
-function formatTime(iso: string): string {
-  const d = new Date(iso);
-  const now = new Date();
-  const sameDay =
-    d.getFullYear() === now.getFullYear() &&
-    d.getMonth() === now.getMonth() &&
-    d.getDate() === now.getDate();
-
-  if (sameDay) {
-    return `${d.getHours().toString().padStart(2, '0')}:${d
-      .getMinutes()
-      .toString()
-      .padStart(2, '0')}`;
-  }
-  return d.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' });
 }
 
 const styles = StyleSheet.create({
@@ -206,18 +283,10 @@ const styles = StyleSheet.create({
     paddingBottom: 12,
   },
   title: { fontSize: 26, fontWeight: '700', color: colors.textPrimary },
+  subtitle: { fontSize: 13, color: colors.textMuted, marginTop: 2 },
   content: { paddingHorizontal: 20, paddingBottom: 40 },
-  sectionTitle: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: colors.textMuted,
-    letterSpacing: 0.5,
-    marginBottom: 12,
-  },
-  stateBox: {
-    paddingVertical: 16,
-    alignItems: 'center',
-  },
+  searchWrap: { marginBottom: 12 },
+  stateBox: { paddingVertical: 16, alignItems: 'center' },
   hint: {
     fontSize: 14,
     color: colors.textMuted,
@@ -229,8 +298,16 @@ const styles = StyleSheet.create({
     color: colors.danger,
     paddingVertical: 8,
   },
+  sectionTitle: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: colors.textMuted,
+    letterSpacing: 0.5,
+    marginTop: 24,
+    marginBottom: 8,
+  },
   foundBox: {
-    marginTop: 12,
+    marginTop: 8,
     gap: 12,
     backgroundColor: colors.bgWhite,
     borderRadius: 16,
@@ -238,4 +315,46 @@ const styles = StyleSheet.create({
     borderColor: colors.borderColor,
     padding: 12,
   },
+  foundRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  foundName: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: colors.textPrimary,
+  },
+  foundHint: { fontSize: 12, color: colors.textMuted, marginTop: 2 },
+  avatar: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatarText: { color: '#fff', fontWeight: '700', fontSize: 15 },
+  userRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 10,
+  },
+  userRowPress: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  userRowTitle: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    gap: 8,
+    marginBottom: 2,
+  },
+  userRowName: {
+    flex: 1,
+    fontSize: 15,
+    fontWeight: '600',
+    color: colors.textPrimary,
+  },
+  userRowTime: { fontSize: 11, color: colors.textMuted },
+  userRowPreview: { fontSize: 13, color: colors.textMuted },
+  deleteBtn: { padding: 6 },
 });

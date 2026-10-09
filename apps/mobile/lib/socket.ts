@@ -1,20 +1,16 @@
 import { io, Socket } from 'socket.io-client';
 import { WS_URL } from './config';
-import { emitSocketReady } from './socket-events';
+
+type Listener = () => void;
+const listeners = new Set<Listener>();
 
 let socket: Socket | null = null;
 
-/**
- * Создаёт сокет один раз на всё приложение.
- * Повторные вызовы возвращают тот же объект — иначе подписчики
- * останутся на старом socket'е, а события будут приходить в новый.
- */
 export function connectSocket(token: string): Socket {
   if (socket) return socket;
 
   socket = io(WS_URL, {
     auth: { token },
-    transports: ['websocket'],
     autoConnect: true,
   });
 
@@ -43,4 +39,21 @@ export function disconnectSocket() {
   socket.removeAllListeners();
   socket.disconnect();
   socket = null;
+}
+
+export function onSocketReady(fn: Listener): () => void {
+  listeners.add(fn);
+  return () => {
+    listeners.delete(fn);
+  };
+}
+
+function emitSocketReady(): void {
+  listeners.forEach((fn) => {
+    try {
+      fn();
+    } catch {
+      // ignore
+    }
+  });
 }

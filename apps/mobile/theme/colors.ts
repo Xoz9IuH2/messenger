@@ -1,24 +1,31 @@
 export const colors = {
+  // Основная палитра (совпадает с web --primary)
   primary: '#7c3aed',
-  primaryDark: '#6d28d9',
+  primaryHover: '#6d28d9',
   primaryLight: '#8b5cf6',
-  primaryBg: '#f5f0ff',
+  primaryBg: '#f3e8ff', // --primary-light в вебе
 
-  textPrimary: '#0b0a0e',
+  // Текст (совпадает с web --text, --muted)
+  textPrimary: '#1a1625', // --text
   textSecondary: '#323136',
-  textMuted: '#54525e',
+  textMuted: '#8a8a99', // --muted
 
-  bgWhite: '#ffffff',
-  bgLight: '#f9f8fc',
+  // Фоны (совпадает с web --bg, --bg-soft)
+  bgWhite: '#ffffff', // --bg, --panel
+  bgLight: '#faf9ff', // --bg-soft
+  bgGray: '#f9fafb', // --bg-gray
   bgCard: '#ffffff',
 
-  borderColor: '#e8e4f0',
+  // Границы (совпадает с web --line, --border)
+  borderColor: '#e8e5f3', // --line
+  borderLight: '#e5e7eb', // --border
 
-  success: '#22c55e',
-  danger: '#ef4444',
+  // Семантика (совпадает с web --danger, --up, --down)
+  success: '#16a34a', // --up
+  danger: '#dc2626', // --danger
   warning: '#f59e0b',
 
-  // для аватарок (разные фиолетовые оттенки из макета)
+  // Аватары (те же оттенки фиолетового, что в web)
   avatar1: '#7c3aed',
   avatar2: '#8b5cf6',
   avatar3: '#6d28d9',
@@ -33,7 +40,7 @@ export const gradients = {
 export const shadows = {
   primary: {
     shadowColor: colors.primary,
-    shadowOpacity: 0.35,
+    shadowOpacity: 0.25,
     shadowRadius: 12,
     shadowOffset: { width: 0, height: 6 },
     elevation: 8,

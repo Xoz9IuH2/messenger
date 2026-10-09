@@ -9,19 +9,39 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Link, router } from 'expo-router';
+import { Limits } from '@messenger/shared';
 import { AuthInput } from '../../components/AuthInput';
 import { PrimaryButton } from '../../components/PrimaryButton';
 import { useAuth } from '../../hooks/useAuth';
 import { colors } from '../../theme/colors';
+import { stripAt } from '../../lib/format';
 
 export default function RegisterScreen() {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [password2, setPassword2] = useState('');
   const { register, loading, error } = useAuth();
+  const [localError, setLocalError] = useState<string | null>(null);
 
   const handleRegister = async () => {
+    setLocalError(null);
+    const cleanUsername = stripAt(username);
+
+    if (cleanUsername.length < Limits.usernameMin) {
+      setLocalError(`Имя от ${Limits.usernameMin} символов`);
+      return;
+    }
+    if (password.length < Limits.passwordMin) {
+      setLocalError(`Пароль от ${Limits.passwordMin} символов`);
+      return;
+    }
+    if (password !== password2) {
+      setLocalError('Пароли не совпадают');
+      return;
+    }
+
     try {
-      await register(username, password);
+      await register(cleanUsername, password);
       router.replace('/(tabs)');
     } catch {
       // ошибка в error
@@ -42,21 +62,32 @@ export default function RegisterScreen() {
 
           <View style={styles.form}>
             <AuthInput
-              icon="person-outline"
-              placeholder="Имя пользователя"
+              icon="at-outline"
+              placeholder="@username"
               autoCapitalize="none"
+              autoCorrect={false}
               value={username}
               onChangeText={setUsername}
             />
             <AuthInput
               icon="lock-closed-outline"
-              placeholder="Пароль"
+              placeholder={`Пароль (от ${Limits.passwordMin} символов)`}
               secureTextEntry
               value={password}
               onChangeText={setPassword}
             />
+            <AuthInput
+              icon="lock-closed-outline"
+              placeholder="Повторите пароль"
+              secureTextEntry
+              value={password2}
+              onChangeText={setPassword2}
+            />
 
-            {!!error && <Text style={styles.error}>{error}</Text>}
+            {!!localError && <Text style={styles.error}>{localError}</Text>}
+            {!localError && !!error && (
+              <Text style={styles.error}>{error}</Text>
+            )}
 
             <PrimaryButton
               label="Создать аккаунт"

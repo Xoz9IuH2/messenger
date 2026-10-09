@@ -9,22 +9,37 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Link, router } from 'expo-router';
+import { Limits } from '@messenger/shared';
 import { AuthInput } from '../../components/AuthInput';
 import { PrimaryButton } from '../../components/PrimaryButton';
 import { useAuth } from '../../hooks/useAuth';
 import { colors } from '../../theme/colors';
+import { stripAt } from '../../lib/format';
 
 export default function LoginScreen() {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const { login, loading, error } = useAuth();
+  const [localError, setLocalError] = useState<string | null>(null);
 
   const handleLogin = async () => {
+    setLocalError(null);
+    const cleanUsername = stripAt(username);
+
+    if (cleanUsername.length < Limits.usernameMin) {
+      setLocalError(`Имя от ${Limits.usernameMin} символов`);
+      return;
+    }
+    if (password.length < Limits.passwordMin) {
+      setLocalError(`Пароль от ${Limits.passwordMin} символов`);
+      return;
+    }
+
     try {
-      await login(username, password);
+      await login(cleanUsername, password);
       router.replace('/(tabs)');
     } catch {
-      // ошибка в error
+      // ошибка в error из useAuth
     }
   };
 
@@ -45,21 +60,25 @@ export default function LoginScreen() {
 
           <View style={styles.form}>
             <AuthInput
-              icon="person-outline"
-              placeholder="Имя пользователя"
+              icon="at-outline"
+              placeholder="@username"
               autoCapitalize="none"
+              autoCorrect={false}
               value={username}
               onChangeText={setUsername}
             />
             <AuthInput
               icon="lock-closed-outline"
-              placeholder="Пароль"
+              placeholder={`Пароль (от ${Limits.passwordMin} символов)`}
               secureTextEntry
               value={password}
               onChangeText={setPassword}
             />
 
-            {!!error && <Text style={styles.error}>{error}</Text>}
+            {!!localError && <Text style={styles.error}>{localError}</Text>}
+            {!localError && !!error && (
+              <Text style={styles.error}>{error}</Text>
+            )}
 
             <PrimaryButton
               label="Войти"
@@ -89,7 +108,7 @@ const styles = StyleSheet.create({
   logo: {
     width: 84,
     height: 84,
-    borderRadius: 42,
+    borderRadius: 24,
     backgroundColor: colors.primary,
     alignItems: 'center',
     justifyContent: 'center',

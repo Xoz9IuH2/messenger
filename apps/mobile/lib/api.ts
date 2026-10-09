@@ -1,4 +1,5 @@
 import { API_URL } from './config';
+import { getToken } from './auth-storage';
 
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
@@ -16,8 +17,10 @@ export async function apiRequest<T>(
     'Content-Type': 'application/json',
   };
 
-  if (token) {
-    headers.Authorization = `Bearer ${token}`;
+  // Если token не передан явно — берём из SecureStore/localStorage
+  const actualToken = token ?? (await getToken());
+  if (actualToken) {
+    headers.Authorization = `Bearer ${actualToken}`;
   }
 
   const res = await fetch(`${API_URL}${path}`, {
@@ -47,7 +50,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function extractErrorMessage(data: unknown, status: number): string {
   if (isRecord(data)) {
-    // class-validator возвращает массив сообщений
     if (Array.isArray(data.message)) {
       return data.message.map(String).join('; ');
     }
