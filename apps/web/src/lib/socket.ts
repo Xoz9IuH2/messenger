@@ -11,8 +11,10 @@ export function connectSocket(token: string): Socket {
 
   socket = io(API_URL || undefined, {
     auth: { token },
-    transports: ['websocket'],
     autoConnect: true,
+    // Без transports — Socket.IO сам выберет WebSocket или polling.
+    // На мобильных сетях (через оператора) WebSocket часто блокируется,
+    // поэтому fallback на polling критичен.
   });
 
   socket.on('connect', () => {
