@@ -152,6 +152,7 @@ export function useChatMessages(roomId: string | null): UseChatMessages {
 
     let mounted = true;
     let handleNew: ((m: Message) => void) | null = null;
+    let detachSocket: (() => void) | null = null;
 
     (async () => {
       setLoading(true);
@@ -165,17 +166,46 @@ export function useChatMessages(roomId: string | null): UseChatMessages {
         if (!mounted) return;
         setMessages(page.messages);
 
-        const socket = getSocket();
-        if (!socket) throw new Error('Сокет не подключён');
-        socketRef.current = socket;
-        socket.emit(WsEvents.RoomJoin, roomId);
+        const attach = () => {
+          const socket = getSocket();
+          if (!socket) return false;
 
-        handleNew = (m: Message) => {
-          if (!mounted || m.roomId !== roomId) return;
-          setMessages((prev) => [...prev.slice(-499), m]);
+          socketRef.current = socket;
+          socket.emit(WsEvents.RoomJoin, roomId);
+
+          handleNew = (m: Message) => {
+            if (!mounted || m.roomId !== roomId) return;
+            setMessages((prev) => [...prev.slice(-499), m]);
+          };
+
+          socket.on(WsEvents.MessageNew, handleNew);
+
+          detachSocket = () => {
+            const s = socketRef.current;
+            if (s && handleNew) {
+              s.off(WsEvents.MessageNew, handleNew);
+            }
+            detachSocket = null;
+          };
+
+          return true;
         };
 
-        socket.on(WsEvents.MessageNew, handleNew);
+        // Если сокет ещё не подключён — ждём через onSocketReady
+        if (!attach()) {
+          const unsub = onSocketReady(() => {
+            if (!mounted) return;
+            attach();
+          });
+          detachSocket = () => {
+            unsub();
+            const s = socketRef.current;
+            if (s && handleNew) {
+              s.off(WsEvents.MessageNew, handleNew);
+            }
+            detachSocket = null;
+          };
+        }
       } catch (err) {
         if (mounted)
           setError(
@@ -188,18 +218,18 @@ export function useChatMessages(roomId: string | null): UseChatMessages {
 
     return () => {
       mounted = false;
-      const socket = socketRef.current;
-      if (socket && handleNew) {
-        socket.off(WsEvents.MessageNew, handleNew);
-      }
+      if (detachSocket) detachSocket();
     };
   }, [roomId]);
 
   const send = useCallback(
     (text: string) => {
       if (!roomId) return;
-      const socket = getSocket();
-      if (!socket?.connected) return;
+      const socket = socketRef.current;
+      if (!socket || !socket.connected) {
+        console.warn('[chat] socket not connected');
+        return;
+      }
       socket.emit(WsEvents.MessageSend, { roomId, text });
     },
     [roomId],

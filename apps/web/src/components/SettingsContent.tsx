@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useAuth } from '../lib/auth-context';
+import { useTheme } from '../lib/theme-context';
 import { LayoutPicker } from './LayoutPicker';
 
 export function SettingsContent() {
@@ -7,6 +8,9 @@ export function SettingsContent() {
   const [push, setPush] = useState(true);
   const [preview, setPreview] = useState(true);
   const [readReceipts, setReadReceipts] = useState(false);
+
+
+  const { preference: themePref, setPreference: setThemePref } = useTheme();
 
   return (
     <>
@@ -82,9 +86,40 @@ export function SettingsContent() {
         </div>
         <div className="setting-info">
           <h4>Тема</h4>
-          <p>Аметист</p>
+          <p>
+            {themePref === 'auto'
+              ? 'Авто — как в системе'
+              : themePref === 'dark'
+              ? 'Тёмная'
+              : 'Светлая'}
+          </p>
         </div>
-        <i className="fas fa-chevron-right" style={{ color: '#ccc' }} />
+      </div>
+      <div className="layout-switch">
+        <button
+          type="button"
+          className={themePref === 'light' ? 'active' : ''}
+          onClick={() => setThemePref('light')}
+        >
+          <i className="fas fa-sun" />
+          <span>Светлая</span>
+        </button>
+        <button
+          type="button"
+          className={themePref === 'dark' ? 'active' : ''}
+          onClick={() => setThemePref('dark')}
+        >
+          <i className="fas fa-moon" />
+          <span>Тёмная</span>
+        </button>
+        <button
+          type="button"
+          className={themePref === 'auto' ? 'active' : ''}
+          onClick={() => setThemePref('auto')}
+        >
+          <i className="fas fa-magic" />
+          <span>Авто</span>
+        </button>
       </div>
       <div className="setting-row">
         <div className="setting-icon">
@@ -97,8 +132,8 @@ export function SettingsContent() {
         <i className="fas fa-chevron-right" style={{ color: '#ccc' }} />
       </div>
 
-        <div className="section-title">УСТРОЙСТВО</div>
-        <LayoutPicker />
+      <div className="section-title">УСТРОЙСТВО</div>
+      <LayoutPicker />
 
       <button type="button" className="settings-logout" onClick={logout}>
         <i className="fas fa-sign-out-alt" /> Выйти из аккаунта
