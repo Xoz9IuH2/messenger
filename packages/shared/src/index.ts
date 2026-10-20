@@ -104,6 +104,7 @@ export const WsEvents = {
   MessageNew: 'message:new',
   RoomJoin: 'room:join',
   RoomLeave: 'room:leave',
+  RoomDeleted: 'room:deleted',
   /** Сервер шлёт клиенту, если он попытался сделать что-то недозволенное. */
   Error: 'chat:error',
 } as const;
@@ -120,6 +121,10 @@ export interface WsError {
 export interface SendMessagePayload {
   roomId: string;
   text: string;
+}
+
+export interface RoomDeletedPayload {
+  roomId: string;
 }
 
 // --- Ошибки API ---

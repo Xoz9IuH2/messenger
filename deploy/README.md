@@ -33,6 +33,27 @@ API поднимать только на `127.0.0.1:3010`. Наружу — ко
 Демка: http://185.65.200.135:8080  
 API только на localhost:3010. После ребута API поднимает systemd, nginx поднимается сам.
 
+## Бэкап БД (Postgres)
+
+Раз в сутки копия базы сохраняется в `/home/mermaid/backups`, хранится только 7 последних копий.
+
+```bash
+sudo cp deploy/backup-db.sh /home/mermaid/apps/messenger/deploy/backup-db.sh
+sudo chmod +x /home/mermaid/apps/messenger/deploy/backup-db.sh
+sudo cp deploy/messenger-backup.service /etc/systemd/system/
+sudo cp deploy/messenger-backup.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now messenger-backup.timer
+# Проверка вручную
+sudo systemctl start messenger-backup.service
+ls -lh /home/mermaid/backups/
+```
+
+Скрипт `backup-db.sh` использует `pg_dump`, берёт параметры подключения из `.env` (DB_HOST/DB_PORT/DB_NAME/DB_USER/DB_PASSWORD). Восстановление из бэкапа:
+```bash
+gunzip -c /home/mermaid/backups/messenger_YYYYMMDD_HHMMSS.sql.gz | psql -h ... -U ... -d messenger
+```
+
 ## Не делать сейчас
 
 - вешать сайт на этот же IP / 80 / 443
