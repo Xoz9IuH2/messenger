@@ -573,28 +573,32 @@ if (ownerSocket.ok && guestSocket.ok) {
   guestSocket.socket.emit('room:join', doomedId);
   await sleep(300);
 }
+// Подписываемся ДО удаления: событие уходит в момент DELETE,
+// и слушатель должен висеть заранее.
+const deletedForOwnerPromise =
+  ownerSocket.ok && guestSocket.ok
+    ? waitForEvent(
+        ownerSocket.socket,
+        'room:deleted',
+        (payload) => payload?.roomId === doomedId,
+      )
+    : Promise.resolve(null);
+const deletedForGuestPromise =
+  ownerSocket.ok && guestSocket.ok
+    ? waitForEvent(
+        guestSocket.socket,
+        'room:deleted',
+        (payload) => payload?.roomId === doomedId,
+      )
+    : Promise.resolve(null);
 const deleteAsPeer = await api('DELETE', `/rooms/${doomedId}`, undefined, guestSession.token);
 check(
   'участник не владелец может удалить личку (204)',
   deleteAsPeer.status === 204,
   `код ${deleteAsPeer.status}`,
 );
-const deletedForOwner =
-  ownerSocket.ok && guestSocket.ok
-    ? await waitForEvent(
-        ownerSocket.socket,
-        'room:deleted',
-        (payload) => payload?.roomId === doomedId,
-      )
-    : null;
-const deletedForGuest =
-  ownerSocket.ok && guestSocket.ok
-    ? await waitForEvent(
-        guestSocket.socket,
-        'room:deleted',
-        (payload) => payload?.roomId === doomedId,
-      )
-    : null;
+const deletedForOwner = await deletedForOwnerPromise;
+const deletedForGuest = await deletedForGuestPromise;
 check('удаливший получил room:deleted', deletedForOwner?.roomId === doomedId);
 check(
   'второй участник получил room:deleted без перезагрузки',
