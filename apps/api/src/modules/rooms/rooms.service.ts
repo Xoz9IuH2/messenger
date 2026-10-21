@@ -6,6 +6,7 @@ import {
   OnApplicationBootstrap,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import {
   MemberRole,
   RoomType,
@@ -19,6 +20,18 @@ import { Message } from '../messages/message.entity.js';
 import { UsersService } from '../users/users.service.js';
 import { RoomMember as RoomMemberEntity } from './room-member.entity.js';
 import { Room as RoomEntity } from './room.entity.js';
+
+/**
+ * Внутреннее событие: комнату удалили, надо оповестить сокеты.
+ * Через шину событий, а не напрямую в ChatGateway: иначе модули
+ * зацикливаются (чату нужен rooms, комнатам — чат).
+ */
+export const ROOM_DELETED_EVENT = 'room.deleted';
+
+export interface RoomDeletedEvent {
+  roomId: string;
+  deletedById: string;
+}
 
 /** Строка, которую отдаёт getRawMany() для последнего сообщения. */
 interface LastMessageRow {
@@ -42,6 +55,7 @@ export class RoomsService implements OnApplicationBootstrap {
     @InjectRepository(Message)
     private readonly messages: Repository<Message>,
     private readonly users: UsersService,
+    private readonly events: EventEmitter2,
   ) {}
 
   /** Общая комната general должна существовать всегда — создаём её при старте. */
@@ -324,6 +338,12 @@ export class RoomsService implements OnApplicationBootstrap {
     }
 
     await this.rooms.softDelete({ id: roomId });
+    // Оповещаем сокеты уже после удаления: ChatGateway разошлёт room:deleted
+    // всем, кто сидел в комнате (включая второго участника лички).
+    this.events.emit(ROOM_DELETED_EVENT, {
+      roomId,
+      deletedById: actorId,
+    } satisfies RoomDeletedEvent);
   }
 
   private async addMemberIfAbsent(
