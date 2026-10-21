@@ -13,12 +13,14 @@ import {
   Limits,
   WsEvents,
   type AuthUser,
+  type RoomDeletedPayload,
   type SendMessagePayload,
   type WsError,
 } from '@messenger/shared';
 import { Server, Socket } from 'socket.io';
+import { OnEvent } from '@nestjs/event-emitter';
 import { MessagesService } from '../messages/messages.service.js';
-import { RoomsService } from '../rooms/rooms.service.js';
+import { ROOM_DELETED_EVENT, RoomsService, type RoomDeletedEvent } from '../rooms/rooms.service.js';
 
 /**
  * WebSocket-шлюз чата.
@@ -147,6 +149,17 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
   private fail(client: Socket, code: WsError['code'], message: string): void {
     client.emit(WsEvents.Error, { code, message } satisfies WsError);
+  }
+
+  /**
+   * Комнату удалили через REST: шлём room:deleted всем, кто сидел
+   * в сокет-комнате. Второй участник лички чистит список без перезагрузки.
+   */
+  @OnEvent(ROOM_DELETED_EVENT)
+  handleRoomDeleted(event: RoomDeletedEvent): void {
+    const payload = { roomId: event.roomId } satisfies RoomDeletedPayload;
+    this.server.to(event.roomId).emit(WsEvents.RoomDeleted, payload);
+    this.logger.log(`Комната удалена: ${event.roomId}`);
   }
 }
 

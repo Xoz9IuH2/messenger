@@ -10,20 +10,16 @@ import {
   Post,
   UseGuards,
 } from '@nestjs/common';
-import { WsEvents, type AuthUser, type Room, type RoomMember } from '@messenger/shared';
+import type { AuthUser, Room, RoomMember } from '@messenger/shared';
 import { CurrentUser } from '../../common/auth/current-user.decorator.js';
 import { JwtAuthGuard } from '../../common/auth/jwt-auth.guard.js';
-import { ChatGateway } from '../chat/chat.gateway.js';
 import { AddRoomMemberDto, CreateDirectRoomDto } from './rooms.dto.js';
 import { RoomsService } from './rooms.service.js';
 
 @Controller('rooms')
 @UseGuards(JwtAuthGuard)
 export class RoomsController {
-  constructor(
-    private readonly roomsService: RoomsService,
-    private readonly chatGateway: ChatGateway,
-  ) {}
+  constructor(private readonly roomsService: RoomsService) {}
 
   /** Все чаты, в которых я состою: общая комната + мои лички. */
   @Get()
@@ -78,7 +74,8 @@ export class RoomsController {
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentUser() user: AuthUser,
   ): Promise<void> {
+    // Рассылку room:deleted делает ChatGateway: он слушает внутреннее
+    // событие и сам отправляет его всем участникам комнаты.
     await this.roomsService.deleteRoom(id, user.id);
-    this.chatGateway.server.to(id).emit(WsEvents.RoomDeleted, { roomId: id });
   }
 }

@@ -6,10 +6,12 @@ import { getToken, getUser } from '../lib/auth-storage';
 import { errorMessage } from '../lib/error-message';
 import { setActiveChat } from '../lib/active-chat';
 import {
+  RoomType,
   WsEvents,
   type Message,
   type MessagePage,
   type Room,
+  type RoomDeletedPayload,
   type SendMessagePayload,
   type WsError,
 } from '@messenger/shared';
@@ -119,6 +121,12 @@ export function useChats(): ChatState {
   const [error, setError] = useState<string | null>(null);
 
   const joinedRooms = useRef<Set<string>>(new Set());
+  const roomsRef = useRef<Room[]>([]);
+  const activeRoomRef = useRef<Room | null>(null);
+  useEffect(() => {
+    roomsRef.current = rooms;
+    activeRoomRef.current = activeRoom;
+  }, [rooms, activeRoom]);
   const highlightTimers = useRef<Map<string, ReturnType<typeof setTimeout>>>(
     new Map(),
   );
@@ -205,8 +213,26 @@ export function useChats(): ChatState {
 
       socket.on(WsEvents.MessageNew, handler);
 
+      // Комнату удалили: чистим список без перезагрузки.
+      // Если была открыта — уходим в general или первый живой чат.
+      const onDeleted = (payload: RoomDeletedPayload) => {
+        const rest = roomsRef.current.filter((room) => room.id !== payload.roomId);
+        setRooms(rest);
+        setChats((prev) => prev.filter((chat) => chat.id !== payload.roomId));
+        joinedRooms.current.delete(payload.roomId);
+        socket.emit(WsEvents.RoomLeave, payload.roomId);
+        if (activeRoomRef.current?.id === payload.roomId) {
+          setActiveRoom(
+            rest.find((room) => room.type === RoomType.General) ?? rest[0] ?? null,
+          );
+        }
+      };
+
+      socket.on(WsEvents.RoomDeleted, onDeleted);
+
       detach = () => {
         socket.off(WsEvents.MessageNew, handler);
+        socket.off(WsEvents.RoomDeleted, onDeleted);
         detach = null;
       };
     };
@@ -249,6 +275,7 @@ export function useChatMessages(chatId: string) {
 
     let handleNew: ((m: Message) => void) | null = null;
     let handleError: ((err: WsError) => void) | null = null;
+    let handleDeleted: ((payload: RoomDeletedPayload) => void) | null = null;
 
     (async () => {
       setLoading(true);
@@ -286,8 +313,17 @@ export function useChatMessages(chatId: string) {
           setError(err.message);
         };
 
+        // Открытую личку удалили: показываем, что чата больше нет.
+        handleDeleted = (payload: RoomDeletedPayload) => {
+          if (!mounted || payload.roomId !== chatId) return;
+          setMessages([]);
+          setChat(null);
+          setError('Чат удалён собеседником');
+        };
+
         socket.on(WsEvents.MessageNew, handleNew);
         socket.on(WsEvents.Error, handleError);
+        socket.on(WsEvents.RoomDeleted, handleDeleted);
       } catch (e: unknown) {
         if (mounted) setError(errorMessage(e, 'Не удалось открыть чат'));
       } finally {
@@ -303,6 +339,7 @@ export function useChatMessages(chatId: string) {
       if (socket) {
         if (handleNew) socket.off(WsEvents.MessageNew, handleNew);
         if (handleError) socket.off(WsEvents.Error, handleError);
+        if (handleDeleted) socket.off(WsEvents.RoomDeleted, handleDeleted);
       }
     };
   }, [chatId]);

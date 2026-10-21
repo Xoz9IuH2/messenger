@@ -399,11 +399,42 @@ check(
 
 // Удалить личку может любой её участник, не только владелец: иначе фронту
 // пришлось бы выходить через members, оставляя у владельца «мёртвую личку».
+// Оба участника сидят в сокет-комнате: ждём room:deleted у обоих.
+const daveSocket = await connect(dave.token);
+check('сокет dave подключается', daveSocket.ok, daveSocket.message ?? '');
+const ownerSocket = ownerSession.user.id === dave.user.id ? daveSocket : aliceSocket;
+const guestSocket = guestSession.user.id === dave.user.id ? daveSocket : aliceSocket;
+if (ownerSocket.ok && guestSocket.ok) {
+  ownerSocket.socket.emit('room:join', doomedId);
+  guestSocket.socket.emit('room:join', doomedId);
+  await sleep(300);
+}
 const deleteAsPeer = await api('DELETE', `/rooms/${doomedId}`, undefined, guestSession.token);
 check(
   'участник не владелец может удалить личку (204)',
   deleteAsPeer.status === 204,
   `код ${deleteAsPeer.status}`,
+);
+const deletedForOwner =
+  ownerSocket.ok && guestSocket.ok
+    ? await waitForEvent(
+        ownerSocket.socket,
+        'room:deleted',
+        (payload) => payload?.roomId === doomedId,
+      )
+    : null;
+const deletedForGuest =
+  ownerSocket.ok && guestSocket.ok
+    ? await waitForEvent(
+        guestSocket.socket,
+        'room:deleted',
+        (payload) => payload?.roomId === doomedId,
+      )
+    : null;
+check('удаливший получил room:deleted', deletedForOwner?.roomId === doomedId);
+check(
+  'второй участник получил room:deleted без перезагрузки',
+  deletedForGuest?.roomId === doomedId,
 );
 check(
   'удалённая личка пропала из списка у обоих',
@@ -427,7 +458,7 @@ check(
   `код ${reopens.status}`,
 );
 
-for (const connection of [aliceSocket, bobSocket, anon]) {
+for (const connection of [aliceSocket, bobSocket, anon, daveSocket]) {
   connection.socket?.close();
 }
 

@@ -16,15 +16,15 @@ import { router } from 'expo-router';
 import {
   Limits,
   RoomType,
+  type AuthUser,
   type Room,
   type UserPreview,
 } from '@messenger/shared';
 import { SearchBar } from '../../components/SearchBar';
 import { PrimaryButton } from '../../components/PrimaryButton';
-import { useAuth } from '../../hooks/useAuth';
 import { useChats } from '../../lib/chats-context';
 import { apiRequest } from '../../lib/api';
-import { getToken, getUser } from '../../lib/auth-storage';
+import { getUser } from '../../lib/auth-storage';
 import { toInitials, formatPreviewTime, stripAt } from '../../lib/format';
 import { colors } from '../../theme/colors';
 
@@ -42,9 +42,17 @@ export default function UsersScreen() {
   const [state, setState] = useState<SearchState>({ kind: 'idle' });
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
+  const [myUsername, setMyUsername] = useState('');
 
-  const { user } = useAuth();
   const { rooms, setActiveRoom, reload } = useChats();
+
+  // Свой ник нужен, чтобы не предлагать написать самому себе.
+  useEffect(() => {
+    (async () => {
+      const me = await getUser<AuthUser>();
+      if (me) setMyUsername(me.username);
+    })();
+  }, []);
 
   const myUsers = rooms.filter(
     (r) => r.type === RoomType.Private && r.peer,
@@ -61,8 +69,7 @@ export default function UsersScreen() {
       setState({ kind: 'typing' });
       return;
     }
-    const myUsername = user?.username ?? '';
-    if (cleaned.toLowerCase() === myUsername.toLowerCase()) {
+    if (myUsername && cleaned.toLowerCase() === myUsername.toLowerCase()) {
       setState({ kind: 'self' });
       return;
     }
@@ -92,7 +99,7 @@ export default function UsersScreen() {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [cleaned, user?.username]);
+  }, [cleaned, myUsername]);
 
   const startChat = useCallback(
     async (username: string) => {
@@ -103,7 +110,7 @@ export default function UsersScreen() {
           method: 'POST',
           body: { username },
         });
-        await reload(room.id);
+        await reload(false, room.id);
         setActiveRoom(room);
         setQuery('');
         setState({ kind: 'idle' });

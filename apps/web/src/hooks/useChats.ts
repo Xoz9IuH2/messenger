@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { Message, MessagePage, Room, WsError } from '@messenger/shared';
-import { WsEvents } from '@messenger/shared';
+import type {
+  Message,
+  MessagePage,
+  Room,
+  RoomDeletedPayload,
+  WsError,
+} from '@messenger/shared';
+import { RoomType, WsEvents } from '@messenger/shared';
 import { apiRequest } from '../lib/api';
 import { getSocket, onSocketReady } from '../lib/socket';
 import { getUser as getStoredUser } from '../lib/session';
@@ -22,6 +28,10 @@ export function useChats(): ChatState {
 
   const activeRoomIdRef = useRef<string | null>(null);
   const joinedRooms = useRef<Set<string>>(new Set());
+  const roomsRef = useRef<Room[]>([]);
+  useEffect(() => {
+    roomsRef.current = rooms;
+  }, [rooms]);
 
   const load = useCallback(async (preferredId?: string) => {
     try {
@@ -93,11 +103,27 @@ export function useChats(): ChatState {
 
       const onErr = (err: WsError) => setError(err.message);
 
+      // Комнату удалили (кем-то из участников): чистим список без перезагрузки.
+      // Если была открыта — переключаемся на general или первый живой чат.
+      const onDeleted = (payload: RoomDeletedPayload) => {
+        const rest = roomsRef.current.filter((room) => room.id !== payload.roomId);
+        setRooms(rest);
+        joinedRooms.current.delete(payload.roomId);
+        socket.emit(WsEvents.RoomLeave, payload.roomId);
+        if (activeRoomIdRef.current === payload.roomId) {
+          setActiveRoom(
+            rest.find((room) => room.type === RoomType.General) ?? rest[0] ?? null,
+          );
+        }
+      };
+
       socket.on(WsEvents.MessageNew, handler);
+      socket.on(WsEvents.RoomDeleted, onDeleted);
       socket.on(WsEvents.Error, onErr);
 
       detach = () => {
         socket.off(WsEvents.MessageNew, handler);
+        socket.off(WsEvents.RoomDeleted, onDeleted);
         socket.off(WsEvents.Error, onErr);
         detach = null;
       };
