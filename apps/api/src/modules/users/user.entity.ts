@@ -1,4 +1,4 @@
-import { Column, CreateDateColumn, Entity, PrimaryGeneratedColumn } from 'typeorm';
+import { Column, CreateDateColumn, Entity, Index, PrimaryGeneratedColumn } from 'typeorm';
 
 @Entity('users')
 export class User {
@@ -18,6 +18,16 @@ export class User {
 
   @Column()
   passwordHash!: string;
+
+  /**
+   * sha256 от `v1:<соль>:<нормализованный номер>` в hex.
+   * Открытый номер не хранится нигде. NULL — телефон ещё не задан.
+   * UNIQUE допускает много NULL, поэтому индекс не мешает пользователям
+   * без телефона.
+   */
+  @Index('UQ_users_phoneHash', { unique: true })
+  @Column({ type: 'varchar', nullable: true })
+  phoneHash!: string | null;
 
   @CreateDateColumn({ type: 'timestamptz' })
   createdAt!: Date;

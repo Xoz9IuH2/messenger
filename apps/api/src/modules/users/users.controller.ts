@@ -1,8 +1,18 @@
-import { Controller, Get, Query, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Patch,
+  Post,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
 import type { AuthUser, UserPreview } from '@messenger/shared';
 import { CurrentUser } from '../../common/auth/current-user.decorator.js';
 import { JwtAuthGuard } from '../../common/auth/jwt-auth.guard.js';
-import { SearchUsersQueryDto } from './users.dto.js';
+import { ContactsDto, SearchUsersQueryDto, SetPhoneDto } from './users.dto.js';
 import { UsersService } from './users.service.js';
 
 /** Только под токеном: список людей и поиск нужны для входа в чат, а не публичные данные. */
@@ -21,5 +31,28 @@ export class UsersController {
     @CurrentUser() user: AuthUser,
   ): Promise<UserPreview[]> {
     return this.usersService.search(query.q, user.id);
+  }
+
+  /**
+   * PATCH /users/me/phone — задать свой телефон для импорта контактов.
+   * Сервер сам нормализует и хэширует: открытый номер не хранится и не логируется.
+   * 204 — чтобы наружу не утекал даже хэш.
+   */
+  @Patch('me/phone')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async setMyPhone(@Body() body: SetPhoneDto, @CurrentUser() user: AuthUser): Promise<void> {
+    await this.usersService.setPhone(user.id, body.phone);
+  }
+
+  /**
+   * POST /users/contacts — импорт телефонной книги.
+   * Тело: { hashes: string[] } (sha256 в hex, до 1000 штук).
+   * Возвращаем только зарегистрированных: [{ id, username }], без телефонов.
+   * Сначала нужно задать свой телефон — иначе 400.
+   */
+  @Post('contacts')
+  @HttpCode(HttpStatus.OK)
+  findContacts(@Body() body: ContactsDto, @CurrentUser() user: AuthUser): Promise<UserPreview[]> {
+    return this.usersService.findContactsByHashes(user.id, body.hashes);
   }
 }
