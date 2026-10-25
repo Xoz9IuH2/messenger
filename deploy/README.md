@@ -30,7 +30,8 @@ pnpm build
 
 API поднимать только на `127.0.0.1:3010`. Наружу — когда будет свой поддомен, не поверх IP Артема.
 
-Демка: http://185.65.200.135:8080  
+Демка: http://185.65.200.135:8080
+
 API только на localhost:3010. После ребута API поднимает systemd, nginx поднимается сам.
 
 ## Бэкап БД (Postgres)
@@ -50,6 +51,7 @@ ls -lh /home/mermaid/backups/
 ```
 
 Скрипт `backup-db.sh` использует `pg_dump`, берёт параметры подключения из `.env` (DB_HOST/DB_PORT/DB_NAME/DB_USER/DB_PASSWORD). Восстановление из бэкапа:
+
 ```bash
 gunzip -c /home/mermaid/backups/messenger_YYYYMMDD_HHMMSS.sql.gz | psql -h ... -U ... -d messenger
 ```
