@@ -1,6 +1,14 @@
 import { Limits } from '@messenger/shared';
 import { Transform } from 'class-transformer';
-import { IsString, MaxLength, MinLength } from 'class-validator';
+import {
+  ArrayMaxSize,
+  ArrayMinSize,
+  IsArray,
+  IsString,
+  Matches,
+  MaxLength,
+  MinLength,
+} from 'class-validator';
 
 /** Обрезает пробелы по краям до валидации: «  ab  » это тот же поиск, что «ab». */
 const trim = ({ value }: { value: unknown }): unknown =>
@@ -15,4 +23,44 @@ export class SearchUsersQueryDto {
   })
   @MaxLength(Limits.usernameMax, { message: 'q слишком длинный' })
   q!: string;
+}
+
+/**
+ * PATCH /users/me/phone.
+ * Номер принимаем как есть (с пробелами, скобками, дефисами): нормализует
+ * и хэширует сервер. Открытый номер никуда не сохраняется.
+ */
+export class SetPhoneDto {
+  @Transform(trim)
+  @IsString({ message: 'phone должен быть строкой' })
+  @MaxLength(64, { message: 'phone слишком длинный' })
+  phone!: string;
+}
+
+/**
+ * Приводим хэши к нижнему регистру до валидации: клиент может прислать hex
+ * в верхнем регистре, для sha256 это тот же хэш.
+ */
+const normalizeHashes = ({ value }: { value: unknown }): unknown =>
+  Array.isArray(value)
+    ? value.map((item) => (typeof item === 'string' ? item.trim().toLowerCase() : item))
+    : value;
+
+/**
+ * POST /users/contacts: хэши номеров из телефонной книги.
+ * Возвращаем только тех, кто зарегистрирован, и только id + username.
+ */
+export class ContactsDto {
+  @Transform(normalizeHashes)
+  @IsArray({ message: 'hashes должен быть массивом' })
+  @ArrayMinSize(1, { message: 'hashes не может быть пустым' })
+  @ArrayMaxSize(Limits.contactsMaxHashes, {
+    message: `За один раз можно проверить не больше ${Limits.contactsMaxHashes} хэшей`,
+  })
+  @IsString({ each: true, message: 'hashes: каждый элемент должен быть строкой' })
+  @Matches(/^[0-9a-f]{64}$/, {
+    each: true,
+    message: 'hashes: каждый элемент — sha256 в hex (64 символа)',
+  })
+  hashes!: string[];
 }

@@ -9,6 +9,8 @@
  *
  * Код возврата: 0 — все проверки прошли, 1 — есть провалы.
  */
+import { createHash } from 'node:crypto';
+import { contactHashInput } from '@messenger/shared';
 import { io } from 'socket.io-client';
 
 const API = process.env.API_URL ?? 'http://localhost:3000';
@@ -340,6 +342,168 @@ check(
 );
 const noQuery = await api('GET', '/users', undefined, alice.token);
 check('GET /users без q -> 400', noQuery.status === 400, `код ${noQuery.status}`);
+
+// --- Телефоны и импорт контактов ---
+// Телефон в открытом виде не хранится: клиент и сервер считают один и тот же
+// sha256 от contactHashInput() из shared. Ниже проверяем именно этот контракт.
+const digit = (source) => source.toString().padStart(10, '9').slice(-10);
+const aliceDigits = digit(`9${RUN}000`);
+const bobDigits = digit(`9${RUN}111`);
+const alicePhone = `+7${aliceDigits}`;
+const bobPhone = `+7${bobDigits}`;
+const hashOf = (phone) => createHash('sha256').update(contactHashInput(phone)).digest('hex');
+const aliceHash = hashOf(alicePhone);
+const bobHash = hashOf(bobPhone);
+const unknownHash = hashOf(`+7${digit(`9${RUN}999`)}`);
+const formatRu = (digits) =>
+  `+7 (${digits.slice(0, 3)}) ${digits.slice(3, 6)}-${digits.slice(6, 8)}-${digits.slice(8)}`;
+
+// Пользователь без телефона: импорт контактов должен требовать свой номер.
+// Отдельный аккаунт на прогон, чтобы не зависеть от прошлых запусков.
+const noPhoneUser = await registerAndLogin(`nophone_${RUN}`);
+
+const setPhoneNoAuth = await api('PATCH', '/users/me/phone', { phone: alicePhone });
+check(
+  'PATCH /users/me/phone без токена -> 401',
+  setPhoneNoAuth.status === 401,
+  `код ${setPhoneNoAuth.status}`,
+);
+
+const contactsWithoutPhone = await api(
+  'POST',
+  '/users/contacts',
+  { hashes: [aliceHash] },
+  noPhoneUser.token,
+);
+check(
+  'импорт контактов без своего телефона -> 400',
+  contactsWithoutPhone.status === 400,
+  `код ${contactsWithoutPhone.status}, ${contactsWithoutPhone.body?.message ?? ''}`,
+);
+
+const invalidPhone = await api('PATCH', '/users/me/phone', { phone: '12345' }, alice.token);
+check('некорректный телефон -> 400', invalidPhone.status === 400, `код ${invalidPhone.status}`);
+
+const setAlicePhone = await api(
+  'PATCH',
+  '/users/me/phone',
+  { phone: formatRu(aliceDigits) },
+  alice.token,
+);
+check(
+  'alice задала телефон (204, без тела)',
+  setAlicePhone.status === 204 && !setAlicePhone.body,
+  `код ${setAlicePhone.status}, тело: ${JSON.stringify(setAlicePhone.body)}`,
+);
+check(
+  'PATCH /users/me/phone не отдаёт телефон/хэш',
+  !JSON.stringify(setAlicePhone.body).match(/\+7|phoneHash/i),
+);
+
+const setAlicePhoneAgain = await api(
+  'PATCH',
+  '/users/me/phone',
+  { phone: `8 ${aliceDigits.slice(0, 3)} ${aliceDigits.slice(3, 6)} ${aliceDigits.slice(6)}` },
+  alice.token,
+);
+check(
+  'повторная запись того же номера в другом формате -> 204',
+  setAlicePhoneAgain.status === 204,
+  `код ${setAlicePhoneAgain.status}`,
+);
+
+const setBobPhone = await api('PATCH', '/users/me/phone', { phone: bobPhone }, bob.token);
+check('bob задал телефон', setBobPhone.status === 204, `код ${setBobPhone.status}`);
+
+const phoneTaken = await api('PATCH', '/users/me/phone', { phone: alicePhone }, carol.token);
+check(
+  'чужой номер привязать нельзя (409)',
+  phoneTaken.status === 409,
+  `код ${phoneTaken.status}, ${phoneTaken.body?.message ?? ''}`,
+);
+
+const contactsFound = await api('POST', '/users/contacts', { hashes: [aliceHash] }, bob.token);
+check(
+  'bob нашёл alice по хэшу её телефона',
+  contactsFound.status === 200 &&
+    Array.isArray(contactsFound.body) &&
+    contactsFound.body.some((u) => u.id === alice.user.id && u.username === alice.user.username),
+  `код ${contactsFound.status}, найдено ${Array.isArray(contactsFound.body) ? contactsFound.body.length : '—'}`,
+);
+check(
+  'в ответе только id и username (без телефона и хэша)',
+  Array.isArray(contactsFound.body) &&
+    contactsFound.body.every((u) => Object.keys(u).sort().join(',') === 'id,username'),
+);
+
+const contactsDedup = await api(
+  'POST',
+  '/users/contacts',
+  { hashes: [aliceHash, aliceHash.toUpperCase()] },
+  bob.token,
+);
+check(
+  'дубли и верхний регистр hex не дублируют ответ',
+  contactsDedup.status === 200 &&
+    Array.isArray(contactsDedup.body) &&
+    contactsDedup.body.filter((u) => u.id === alice.user.id).length === 1,
+  `код ${contactsDedup.status}, найдено ${Array.isArray(contactsDedup.body) ? contactsDedup.body.length : '—'}`,
+);
+
+const contactsUnknown = await api('POST', '/users/contacts', { hashes: [unknownHash] }, bob.token);
+check(
+  'чужой (незарегистрированный) номер -> пустой ответ',
+  contactsUnknown.status === 200 &&
+    Array.isArray(contactsUnknown.body) &&
+    contactsUnknown.body.length === 0,
+  `код ${contactsUnknown.status}, найдено ${Array.isArray(contactsUnknown.body) ? contactsUnknown.body.length : '—'}`,
+);
+
+const contactsSelf = await api(
+  'POST',
+  '/users/contacts',
+  { hashes: [bobHash, aliceHash] },
+  bob.token,
+);
+check(
+  'свой хэш не возвращает себя',
+  contactsSelf.status === 200 &&
+    Array.isArray(contactsSelf.body) &&
+    !contactsSelf.body.some((u) => u.id === bob.user.id) &&
+    contactsSelf.body.some((u) => u.id === alice.user.id),
+  `код ${contactsSelf.status}, найдено ${contactsSelf.body?.map?.((u) => u.username).join(',') ?? '—'}`,
+);
+
+const contactsEmpty = await api('POST', '/users/contacts', { hashes: [] }, bob.token);
+check('пустой hashes -> 400', contactsEmpty.status === 400, `код ${contactsEmpty.status}`);
+
+const contactsBadHash = await api('POST', '/users/contacts', { hashes: ['not-a-hash'] }, bob.token);
+check('невалидный хэш -> 400', contactsBadHash.status === 400, `код ${contactsBadHash.status}`);
+
+const contactsTooMany = await api(
+  'POST',
+  '/users/contacts',
+  { hashes: Array.from({ length: 1001 }, () => aliceHash) },
+  bob.token,
+);
+check(
+  'больше 1000 хэшей за раз -> 400',
+  contactsTooMany.status === 400,
+  `код ${contactsTooMany.status}`,
+);
+
+const contactsNoAuth = await api('POST', '/users/contacts', { hashes: [aliceHash] });
+check(
+  'POST /users/contacts без токена -> 401',
+  contactsNoAuth.status === 401,
+  `код ${contactsNoAuth.status}`,
+);
+
+check(
+  'в профиле после логина нет phoneHash',
+  !('phoneHash' in alice.user),
+  `поля: ${Object.keys(alice.user).join(',')}`,
+);
 
 // --- Удаление чата: правила доступа и последствия ---
 // Берём личку alice-dave и спрашиваем у API, кто в ней владелец: после
