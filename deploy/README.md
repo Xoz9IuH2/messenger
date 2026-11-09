@@ -30,6 +30,10 @@ pnpm build
 
 API поднимать только на `127.0.0.1:3010`. Наружу — когда будет свой поддомен, не поверх IP Артема.
 
+`.env` лежит в корне репозитория (`/home/mermaid/apps/messenger/.env`). Для работы
+rate-limit за nginx добавьте туда `TRUST_PROXY=true`: иначе API видит IP nginx
+`127.0.0.1` и считает всех пользователей одним клиентом.
+
 Демка: http://185.65.200.135:8080
 
 API только на localhost:3010. После ребута API поднимает systemd, nginx поднимается сам.
@@ -55,6 +59,42 @@ ls -lh /home/mermaid/backups/
 ```bash
 gunzip -c /home/mermaid/backups/messenger_YYYYMMDD_HHMMSS.sql.gz | psql -h ... -U ... -d messenger
 ```
+
+## Мониторинг `/health`
+
+Раз в минуту systemd-таймер дергает `GET /health`. После 3 провалов подряд
+скрипт отправляет алерт в **Telegram Bot API** (бот + chat_id), после
+восстановления — сообщение о том, что API снова отвечает. Алерт уходит один
+раз на аварию, а не каждую минуту. Вместо Telegram можно задать generic
+`ALERT_WEBHOOK_URL` — тогда уйдёт JSON `{"text":"..."}`.
+
+В корневой `.env` добавить:
+
+```bash
+HEALTH_URL=http://127.0.0.1:3010/health
+HEALTH_FAIL_THRESHOLD=3
+TELEGRAM_BOT_TOKEN=123456:AA...
+TELEGRAM_CHAT_ID=-100...
+# или вместо Telegram:
+# ALERT_WEBHOOK_URL=https://example.com/webhook
+```
+
+Установка:
+
+```bash
+sudo cp deploy/healthcheck.sh /home/mermaid/apps/messenger/deploy/healthcheck.sh
+sudo chmod +x /home/mermaid/apps/messenger/deploy/healthcheck.sh
+sudo cp deploy/messenger-healthcheck.service /etc/systemd/system/
+sudo cp deploy/messenger-healthcheck.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now messenger-healthcheck.timer
+# Проверка вручную
+sudo systemctl start messenger-healthcheck.service
+systemctl list-timers messenger-healthcheck.timer
+```
+
+Состояние (сколько провалов подряд и отправлен ли уже алерт) лежит в
+`/home/mermaid/.local/state/messenger-healthcheck/`.
 
 ## Не делать сейчас
 

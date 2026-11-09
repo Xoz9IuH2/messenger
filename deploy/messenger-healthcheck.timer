@@ -1,0 +1,11 @@
+[Unit]
+Description=Ping Messenger API /health every minute
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=1min
+AccuracySec=5s
+Unit=messenger-healthcheck.service
+
+[Install]
+WantedBy=timers.target

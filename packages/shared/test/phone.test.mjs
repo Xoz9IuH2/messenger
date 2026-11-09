@@ -12,9 +12,18 @@ import { test } from 'node:test';
 import {
   CONTACT_HASH_PROTOCOL_VERSION,
   CONTACT_HASH_SALT,
+  Limits,
+  WsEvents,
   contactHashInput,
   normalizePhone,
 } from '../dist/index.js';
+
+test('публичные контракты для фронта и бэка на месте', () => {
+  assert.equal(WsEvents.RoomDeleted, 'room:deleted');
+  assert.equal(Limits.contactsMaxHashes, 1000);
+  assert.equal(typeof normalizePhone, 'function');
+  assert.equal(typeof contactHashInput, 'function');
+});
 
 test('normalizePhone: примеры из ТЗ', () => {
   assert.equal(normalizePhone('+7 900 123-45-67'), '+79001234567');
