@@ -1,7 +1,9 @@
+import { resolve } from 'node:path';
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { EventEmitterModule } from '@nestjs/event-emitter';
 import { JwtModule } from '@nestjs/jwt';
+import { ThrottlerModule } from '@nestjs/throttler';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AuthModule } from './modules/auth/auth.module.js';
 import { ChatModule } from './modules/chat/chat.module.js';
@@ -17,8 +19,20 @@ import { validateEnv } from './config/env.validation.js';
     // ConfigModule идёт первым: остальные модули читают из него переменные окружения.
     ConfigModule.forRoot({
       isGlobal: true,
+      // .env в проде лежит в корне репозитория, а pnpm запускает API из apps/api.
+      // Первый существующий файл имеет приоритет; локальный apps/api/.env — запасной.
+      envFilePath: [
+        resolve(__dirname, '../../../.env'),
+        resolve(__dirname, '../.env'),
+        '.env',
+      ],
       validate: validateEnv,
     }),
+
+    // Rate-limit по умолчанию: 10 запросов в минуту с одного IP.
+    // Глобально guard не включаем — ограничиваем только точечные эндпоинты
+    // через @UseGuards(ThrottlerGuard), чтобы не ломать сокеты и healthcheck.
+    ThrottlerModule.forRoot([{ ttl: 60_000, limit: 10 }]),
 
     // Шина внутренних событий: удаление комнаты -> рассылка room:deleted по сокетам.
     EventEmitterModule.forRoot(),

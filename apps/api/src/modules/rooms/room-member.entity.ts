@@ -17,6 +17,7 @@ import { Room } from './room.entity.js';
  */
 @Entity('room_members')
 @Index('idx_room_members_user', ['userId'])
+@Index('idx_room_members_room_joined', ['roomId', 'joinedAt'])
 export class RoomMember {
   @PrimaryColumn('uuid')
   roomId!: string;

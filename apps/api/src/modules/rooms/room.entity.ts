@@ -4,6 +4,7 @@ import {
   CreateDateColumn,
   DeleteDateColumn,
   Entity,
+  Index,
   PrimaryGeneratedColumn,
 } from 'typeorm';
 
@@ -12,6 +13,7 @@ import {
  * участники и правила доступа у них одни и те же, но смысл разный.
  */
 @Entity('rooms')
+@Index('idx_rooms_type', ['type'])
 export class Room {
   @PrimaryGeneratedColumn('uuid')
   id!: string;

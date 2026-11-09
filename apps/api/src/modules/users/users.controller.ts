@@ -9,6 +9,7 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
+import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import type { AuthUser, UserPreview } from '@messenger/shared';
 import { CurrentUser } from '../../common/auth/current-user.decorator.js';
 import { JwtAuthGuard } from '../../common/auth/jwt-auth.guard.js';
@@ -52,6 +53,10 @@ export class UsersController {
    */
   @Post('contacts')
   @HttpCode(HttpStatus.OK)
+  // Перебор телефонной книги — дорогой запрос и попытка угадать чужие номера.
+  // 10 запросов в минуту с одного IP; при превышении Nest вернёт 429.
+  @UseGuards(ThrottlerGuard)
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
   findContacts(@Body() body: ContactsDto, @CurrentUser() user: AuthUser): Promise<UserPreview[]> {
     return this.usersService.findContactsByHashes(user.id, body.hashes);
   }
