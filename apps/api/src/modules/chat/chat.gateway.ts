@@ -21,6 +21,7 @@ import { Server, Socket } from 'socket.io';
 import { OnEvent } from '@nestjs/event-emitter';
 import { MessagesService } from '../messages/messages.service.js';
 import { ROOM_DELETED_EVENT, RoomsService, type RoomDeletedEvent } from '../rooms/rooms.service.js';
+import { PushSenderService } from '../push/push-sender.service.js';
 import { PresenceService } from './presence.service.js';
 
 /**
@@ -42,6 +43,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     private readonly roomsService: RoomsService,
     private readonly messagesService: MessagesService,
     private readonly presence: PresenceService,
+    private readonly push: PushSenderService,
   ) {}
 
   @WebSocketServer()
@@ -160,6 +162,52 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
     // Рассылаем всем в комнате, включая отправителя: id и время приходят с сервера.
     this.server.to(roomId).emit(WsEvents.MessageNew, saved);
+
+    // Пуш — в фоне: ошибка доставки не должна ломать само сообщение.
+    void this.notifyOfflineMembers(roomId, user, cleanText);
+  }
+
+  /**
+   * Пушим только тем, кто не автор и не смотрит этот чат прямо сейчас.
+   * При отсутствии ключей Firebase sendToUser вернёт skipped — тихо.
+   */
+  private async notifyOfflineMembers(
+    roomId: string,
+    author: AuthUser,
+    text: string,
+  ): Promise<void> {
+    try {
+      const online = new Set(
+        this.presence.snapshot(roomId).map((entry) => entry.userId),
+      );
+      const members = await this.roomsService.listMembers(roomId, author.id);
+      for (const member of members) {
+        if (member.userId === author.id || online.has(member.userId)) {
+          continue;
+        }
+        try {
+          const result = await this.push.sendToUser(member.userId, {
+            title: author.username,
+            body: text,
+            data: { roomId },
+          });
+          if (result.sent > 0) {
+            this.logger.log(
+              `Push: ${result.sent} устройств(а) ${member.username}, чат ${roomId}`,
+            );
+          }
+        } catch (error) {
+          this.logger.warn(
+            `Push не ушёл ${member.username}: ${error instanceof Error ? error.message : String(error)}`,
+          );
+        }
+      }
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      this.logger.warn(
+        `Push: не удалось получить участников чата ${roomId}: ${reason}`,
+      );
+    }
   }
 
   private fail(client: Socket, code: WsError['code'], message: string): void {
