@@ -21,6 +21,7 @@ import { Server, Socket } from 'socket.io';
 import { OnEvent } from '@nestjs/event-emitter';
 import { MessagesService } from '../messages/messages.service.js';
 import { ROOM_DELETED_EVENT, RoomsService, type RoomDeletedEvent } from '../rooms/rooms.service.js';
+import { PresenceService } from './presence.service.js';
 
 /**
  * WebSocket-шлюз чата.
@@ -29,7 +30,8 @@ import { ROOM_DELETED_EVENT, RoomsService, type RoomDeletedEvent } from '../room
  * - без валидного JWT рукопожатие не проходит: клиент вообще не подключается;
  * - authorId берётся только из токена, клиент его не подставляет;
  * - писать и подписываться можно только в чатах, где ты участник;
- * - новое сообщение сначала сохраняется в БД и только потом рассылается.
+ * - новое сообщение сначала сохраняется в БД и только потом рассылается;
+ * - presence считается по сокетам: несколько устройств — один онлайн.
  */
 @WebSocketGateway({ cors: { origin: '*' } })
 export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
@@ -39,6 +41,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     private readonly jwt: JwtService,
     private readonly roomsService: RoomsService,
     private readonly messagesService: MessagesService,
+    private readonly presence: PresenceService,
   ) {}
 
   @WebSocketServer()
@@ -49,6 +52,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
    * до handleConnection, клиент получает connect_error, а не connect.
    */
   afterInit(server: Server): void {
+    this.presence.attach(server);
     server.use(async (socket, next) => {
       const token = readToken(socket);
       if (!token) {
@@ -74,6 +78,11 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
   }
 
   handleDisconnect(client: Socket): void {
+    const user = readUser(client);
+    if (user) {
+      // Presence сам разберётся с grace-периодом и разошлёт offline.
+      this.presence.disconnect(client, user);
+    }
     this.logger.log(`Отключился ${client.id}`);
   }
 
@@ -97,6 +106,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     }
 
     await client.join(roomId);
+    this.presence.join(client, user, roomId);
   }
 
   @SubscribeMessage(WsEvents.RoomLeave)
@@ -105,8 +115,13 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     @ConnectedSocket() client: Socket,
   ): Promise<void> {
     const roomId = readRoomId(body);
-    if (roomId) {
-      await client.leave(roomId);
+    if (!roomId) {
+      return;
+    }
+    await client.leave(roomId);
+    const user = readUser(client);
+    if (user) {
+      this.presence.leave(client, user, roomId);
     }
   }
 
@@ -157,6 +172,9 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
    */
   @OnEvent(ROOM_DELETED_EVENT)
   handleRoomDeleted(event: RoomDeletedEvent): void {
+    // Сначала забываем присутствие, потом шлём room:deleted: иначе таймер
+    // offline может выстрелить уже после удаления комнаты.
+    this.presence.forgetRoom(event.roomId);
     const payload = { roomId: event.roomId } satisfies RoomDeletedPayload;
     this.server.to(event.roomId).emit(WsEvents.RoomDeleted, payload);
     this.logger.log(`Комната удалена: ${event.roomId}`);

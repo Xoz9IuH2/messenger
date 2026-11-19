@@ -103,6 +103,8 @@ export const WsEvents = {
   RoomJoin: 'room:join',
   RoomLeave: 'room:leave',
   RoomDeleted: 'room:deleted',
+  /** Онлайн/офлайн участника чата. Payload — ChatPresencePayload. */
+  Presence: 'presence:update',
   /** Сервер шлёт клиенту, если он попытался сделать что-то недозволенное. */
   Error: 'chat:error',
 } as const;
@@ -123,6 +125,32 @@ export interface SendMessagePayload {
 
 export interface RoomDeletedPayload {
   roomId: string;
+}
+
+// --- Присутствие (presence) ---
+
+export const PresenceStatus = {
+  Online: 'online',
+  Offline: 'offline',
+} as const;
+
+export type PresenceStatus = (typeof PresenceStatus)[keyof typeof PresenceStatus];
+
+/**
+ * Присутствие пользователя в конкретном чате.
+ *
+ * Событие приходит по WsEvents.Presence (`presence:update`) только тем, кто
+ * сейчас сидит в сокет-комнате. `changedAt` — момент смены статуса:
+ * для online это время первого подключения, для offline — время последнего
+ * отключения после grace-периода.
+ */
+export interface ChatPresencePayload {
+  roomId: string;
+  userId: string;
+  username: string;
+  status: PresenceStatus;
+  /** ISO-строка. */
+  changedAt: string;
 }
 
 // --- Ошибки API ---
