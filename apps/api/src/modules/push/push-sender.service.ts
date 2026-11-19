@@ -105,6 +105,9 @@ export class PushSenderService implements OnModuleInit {
       }
     }
 
+    if (sent === 0 && failed > 0) {
+      return { sent, failed, skipped: true, reason: 'delivery-error' };
+    }
     return { sent, failed, skipped: sent === 0 };
   }
 
