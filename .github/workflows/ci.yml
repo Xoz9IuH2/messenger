@@ -1,0 +1,102 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+      - 'feat/**'
+  pull_request:
+    branches:
+      - main
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: Линт, сборка, тесты и смоук
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: messenger
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d messenger"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/messenger
+      JWT_SECRET: ci-only-secret-not-for-production
+      PORT: 3000
+      DB_SYNCHRONIZE: 'false'
+      DB_LOGGING: 'false'
+      TRUST_PROXY: 'false'
+      API_URL: http://127.0.0.1:3000
+
+    steps:
+      - name: 1. Забрать код
+        uses: actions/checkout@v4
+
+      - name: 2. Установить pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12.3.4
+
+      - name: 3. Установить Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+
+      - name: 4. Установить зависимости
+        run: pnpm install --frozen-lockfile
+
+      - name: 5. Линт
+        run: pnpm lint
+
+      - name: 6. Сборка shared и API
+        run: pnpm build
+
+      - name: 7. Юнит-тесты shared
+        run: pnpm --filter @messenger/shared test
+
+      - name: 8. Шесть юнит-тестов push-токенов
+        run: pnpm --filter @messenger/api test
+
+      - name: 9. Миграции на чистой базе
+        run: pnpm --filter @messenger/api migration:run
+
+      - name: 10. Поднять API и прогнать смоук
+        run: |
+          set -euo pipefail
+          pnpm --filter @messenger/api start:prod > /tmp/api.log 2>&1 &
+          api_pid=$!
+          trap 'kill "$api_pid" 2>/dev/null || true' EXIT
+
+          for attempt in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:3000/health > /dev/null; then
+              echo "API поднялся с попытки $attempt"
+              break
+            fi
+            if [ "$attempt" -eq 30 ]; then
+              echo "API не ответил за 30 секунд"
+              cat /tmp/api.log
+              exit 1
+            fi
+            sleep 1
+          done
+
+          pnpm --filter @messenger/api smoke
+
+      - name: 11. Показать лог API при падении
+        if: failure()
+        run: cat /tmp/api.log || true
