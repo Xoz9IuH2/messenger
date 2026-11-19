@@ -9,6 +9,7 @@ import { AuthModule } from './modules/auth/auth.module.js';
 import { ChatModule } from './modules/chat/chat.module.js';
 import { HealthModule } from './modules/health/health.module.js';
 import { MessagesModule } from './modules/messages/messages.module.js';
+import { PushModule } from './modules/push/push.module.js';
 import { RoomsModule } from './modules/rooms/rooms.module.js';
 import { UsersModule } from './modules/users/users.module.js';
 import { validateEnv } from './config/env.validation.js';
@@ -20,11 +21,7 @@ import { validateEnv } from './config/env.validation.js';
       isGlobal: true,
       // .env в проде лежит в корне репозитория, а pnpm запускает API из apps/api.
       // Первый существующий файл имеет приоритет; локальный apps/api/.env — запасной.
-      envFilePath: [
-        resolve(__dirname, '../../../.env'),
-        resolve(__dirname, '../.env'),
-        '.env',
-      ],
+      envFilePath: [resolve(__dirname, '../../../.env'), resolve(__dirname, '../.env'), '.env'],
       validate: validateEnv,
     }),
 
@@ -66,6 +63,7 @@ import { validateEnv } from './config/env.validation.js';
     RoomsModule,
     MessagesModule,
     ChatModule,
+    PushModule,
     HealthModule,
   ],
 })

@@ -130,6 +130,70 @@ check(
   (await api('POST', '/auth/login', { username: 'ALICE', password: PASSWORD })).status === 201,
 );
 
+// --- Push-токены: привязка устройства и перепривязка при смене аккаунта ---
+// Токен уникален на прогон: в базе могли остаться строки от прошлых запусков.
+const deviceToken = `smoke-device-${RUN}-${Date.now()}`;
+const aliceTokensBefore = (await api('GET', '/push-tokens', undefined, alice.token)).body;
+const bobTokensBefore = (await api('GET', '/push-tokens', undefined, bob.token)).body;
+
+const pushNoAuth = await api('POST', '/push-tokens', { token: deviceToken, platform: 'android' });
+check(
+  'push: POST /push-tokens без JWT -> 401',
+  pushNoAuth.status === 401,
+  `код ${pushNoAuth.status}`,
+);
+
+const pushFirst = await api(
+  'POST',
+  '/push-tokens',
+  { token: deviceToken, platform: 'android' },
+  alice.token,
+);
+const pushAgain = await api(
+  'POST',
+  '/push-tokens',
+  { token: deviceToken, platform: 'ios' },
+  alice.token,
+);
+const aliceTokensAfter = (await api('GET', '/push-tokens', undefined, alice.token)).body;
+check(
+  'push: повторная регистрация токена -> 204 и без дубля',
+  pushFirst.status === 204 &&
+    pushAgain.status === 204 &&
+    aliceTokensAfter.length === aliceTokensBefore.length + 1,
+  `коды ${pushFirst.status}/${pushAgain.status}, токенов ${aliceTokensBefore.length} -> ${aliceTokensAfter.length}`,
+);
+
+const pushRebind = await api(
+  'POST',
+  '/push-tokens',
+  { token: deviceToken, platform: 'android' },
+  bob.token,
+);
+const aliceAfterRebind = (await api('GET', '/push-tokens', undefined, alice.token)).body;
+const bobAfterRebind = (await api('GET', '/push-tokens', undefined, bob.token)).body;
+check(
+  'push: токен перепривязан к новому аккаунту (alice -> bob)',
+  pushRebind.status === 204 &&
+    aliceAfterRebind.length === aliceTokensBefore.length &&
+    bobAfterRebind.length === bobTokensBefore.length + 1,
+  `alice ${aliceAfterRebind.length}, bob ${bobAfterRebind.length}`,
+);
+
+// Чужой DELETE не должен снять токен у владельца: фильтр token + userId.
+const alienDelete = await api('DELETE', '/push-tokens', { token: deviceToken }, alice.token);
+const bobAfterAlienDelete = (await api('GET', '/push-tokens', undefined, bob.token)).body;
+const ownDelete = await api('DELETE', '/push-tokens', { token: deviceToken }, bob.token);
+const bobAfterOwnDelete = (await api('GET', '/push-tokens', undefined, bob.token)).body;
+check(
+  'push: DELETE снимает только свой токен',
+  alienDelete.status === 204 &&
+    bobAfterAlienDelete.length === bobTokensBefore.length + 1 &&
+    ownDelete.status === 204 &&
+    bobAfterOwnDelete.length === bobTokensBefore.length,
+  `чужой DELETE ${alienDelete.status}, после своего ${bobAfterOwnDelete.length}`,
+);
+
 // --- Чаты: general есть у всех троих ---
 const aliceRooms = (await api('GET', '/rooms', undefined, alice.token)).body;
 const bobRooms = (await api('GET', '/rooms', undefined, bob.token)).body;
