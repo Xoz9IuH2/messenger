@@ -1,0 +1,99 @@
+import { useEffect } from 'react';
+import { StyleSheet, Text, View, Pressable } from 'react-native';
+import Animated, {
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+  withTiming,
+  interpolateColor,
+} from 'react-native-reanimated';
+import { Avatar } from './Avatar';
+import { colors } from '../theme/colors';
+
+interface Props {
+  initials: string;
+  name: string;
+  preview: string;
+  time: string;
+  justUpdated?: boolean;
+  onPress?: () => void;
+}
+
+const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
+
+export function ChatListItem({
+  initials,
+  name,
+  preview,
+  time,
+  justUpdated,
+  onPress,
+}: Props) {
+  const scale = useSharedValue(1);
+  const highlight = useSharedValue(0);
+
+  useEffect(() => {
+    if (justUpdated) {
+      highlight.value = 1;
+      highlight.value = withTiming(0, { duration: 1500 });
+    }
+  }, [justUpdated, highlight]);
+
+  const animStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: scale.value }],
+    backgroundColor: interpolateColor(
+      highlight.value,
+      [0, 1],
+      ['rgba(124, 58, 237, 0)', 'rgba(124, 58, 237, 0.12)'],
+    ),
+  }));
+
+  return (
+    <AnimatedPressable
+      onPressIn={() => (scale.value = withSpring(0.98))}
+      onPressOut={() => (scale.value = withSpring(1))}
+      onPress={onPress}
+      style={[styles.container, animStyle]}
+    >
+      <Avatar initials={initials} />
+      <View style={styles.body}>
+        <View style={styles.row}>
+          <Text style={styles.name} numberOfLines={1}>
+            {name}
+          </Text>
+          {!!time && <Text style={styles.time}>{time}</Text>}
+        </View>
+        <View style={styles.row}>
+          <Text
+            style={[styles.preview, justUpdated && styles.previewNew]}
+            numberOfLines={1}
+          >
+            {preview}
+          </Text>
+        </View>
+      </View>
+    </AnimatedPressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 12,
+    paddingHorizontal: 8,
+    borderRadius: 12,
+    gap: 12,
+  },
+  body: { flex: 1, gap: 3 },
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  name: { fontSize: 16, fontWeight: '600', color: colors.textPrimary, flex: 1 },
+  time: { fontSize: 12, color: colors.textMuted },
+  preview: { fontSize: 14, color: colors.textMuted, flex: 1 },
+  previewNew: { color: colors.textPrimary, fontWeight: '600' },
+});

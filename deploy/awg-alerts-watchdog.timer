@@ -1,0 +1,9 @@
+[Unit]
+Description=Watchdog for AmneziaWG alerts tunnel
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=2min
+
+[Install]
+WantedBy=timers.target

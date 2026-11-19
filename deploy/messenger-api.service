@@ -1,0 +1,17 @@
+[Unit]
+Description=Messenger API
+After=network.target
+
+[Service]
+Type=simple
+User=mermaid
+Group=mermaid
+WorkingDirectory=/home/mermaid/apps/messenger
+EnvironmentFile=/home/mermaid/apps/messenger/.env
+ExecStart=/usr/bin/node apps/api/dist/main.js
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

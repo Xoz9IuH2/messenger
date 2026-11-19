@@ -11,9 +11,12 @@ build/
 .env
 .env.*
 !.env.example
+!**/.env.example
 
 # Logs
 *.log
+server-out.log
+server-err.log
 npm-debug.log*
 pnpm-debug.log*
 
@@ -24,6 +27,9 @@ pnpm-debug.log*
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# Electron / desktop
+apps/desktop/out/
 
 # Coverage / cache
 coverage/

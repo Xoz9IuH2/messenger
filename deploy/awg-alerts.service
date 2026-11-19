@@ -1,0 +1,18 @@
+[Unit]
+Description=AmneziaWG tunnel (WARP) for Telegram alerts
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+Environment=WG_QUICK_USERSPACE_IMPLEMENTATION=/usr/local/bin/amneziawg-go
+ExecStart=/usr/local/bin/awg-quick up awg-alerts
+ExecStop=/usr/local/bin/awg-quick down awg-alerts
+Restart=on-failure
+RestartSec=10
+TimeoutStartSec=90
+TimeoutStopSec=60
+
+[Install]
+WantedBy=multi-user.target

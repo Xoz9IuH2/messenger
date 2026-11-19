@@ -19,6 +19,11 @@ export interface AuthUser {
   username: string;
 }
 
+export interface AuthCredentials {
+  username: string;
+  password: string;
+}
+
 // --- Сообщение ---
 export interface Message {
   id: string;
@@ -183,9 +188,28 @@ export interface LoginResponse {
   user: User;
 }
 
+export type AuthResponse = LoginResponse;
+
 export interface MessagePage {
   /** Сообщения по возрастанию времени (старые -> новые). */
   messages: Message[];
   /** Есть ли ещё более старые сообщения на сервере. */
   hasMore: boolean;
+}
+
+// --- Крипта (веб CryptoPage + API crypto-модуль) ---
+export interface CryptoCoin {
+  id: string;
+  symbol: string;
+  name: string;
+  image: string;
+  currentPrice: number;
+  priceChangePercentage24h: number;
+  marketCap: number;
+  marketCapRank: number;
+}
+
+export interface CryptoMarketsResponse {
+  coins: CryptoCoin[];
+  updatedAt: string;
 }
