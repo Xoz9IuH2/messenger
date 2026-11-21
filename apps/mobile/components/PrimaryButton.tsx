@@ -4,7 +4,8 @@ import Animated, {
   useSharedValue,
   withSpring,
 } from 'react-native-reanimated';
-import { colors, shadows } from '../theme/colors';
+import { shadows, type ThemeColors } from '../theme/colors';
+import { useStyles, useThemeColors } from '../theme/theme';
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
@@ -16,6 +17,8 @@ interface Props {
 }
 
 export function PrimaryButton({ label, onPress, loading, disabled }: Props) {
+  const colors = useThemeColors();
+  const styles = useStyles(stylesFor);
   const scale = useSharedValue(1);
   const animStyle = useAnimatedStyle(() => ({
     transform: [{ scale: scale.value }],
@@ -45,7 +48,7 @@ export function PrimaryButton({ label, onPress, loading, disabled }: Props) {
   );
 }
 
-const styles = StyleSheet.create({
+const stylesFor = (colors: ThemeColors) => StyleSheet.create({
   btn: {
     backgroundColor: colors.primary,
     paddingVertical: 15,

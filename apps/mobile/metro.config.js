@@ -18,7 +18,6 @@ config.resolver.nodeModulesPaths = [
   path.resolve(workspaceRoot, 'node_modules'),
 ];
 
-// 3. pnpm использует симлинки — Metro должен их разворачивать
-config.resolver.unstable_enableSymlinks = true;
+
 
 module.exports = config;

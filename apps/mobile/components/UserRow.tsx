@@ -1,7 +1,8 @@
 import { View, Text, StyleSheet, Pressable } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Avatar } from './Avatar';
-import { colors } from '../theme/colors';
+import type { ThemeColors } from '../theme/colors';
+import { useStyles, useThemeColors } from '../theme/theme';
 
 interface Props {
   username: string;
@@ -29,6 +30,9 @@ export function UserRow({
   onPress,
   rightAction,
 }: Props) {
+  const colors = useThemeColors();
+  const styles = useStyles(stylesFor);
+
   return (
     <Pressable onPress={onPress} style={styles.row}>
       <Avatar initials={toInitials(username)} size={48} />
@@ -63,7 +67,7 @@ export function UserRow({
   );
 }
 
-const styles = StyleSheet.create({
+const stylesFor = (colors: ThemeColors) => StyleSheet.create({
   row: {
     flexDirection: 'row',
     alignItems: 'center',

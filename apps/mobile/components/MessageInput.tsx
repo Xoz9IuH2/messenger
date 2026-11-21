@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import {
   View,
+  Text,
   TextInput,
   Pressable,
   StyleSheet,
@@ -13,7 +14,9 @@ import Animated, {
   useSharedValue,
   withSpring,
 } from 'react-native-reanimated';
-import { colors } from '../theme/colors';
+import { Limits } from '@messenger/shared';
+import type { ThemeColors } from '../theme/colors';
+import { useStyles, useThemeColors } from '../theme/theme';
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
@@ -22,29 +25,30 @@ interface Props {
 }
 
 export function MessageInput({ onSend }: Props) {
+  const colors = useThemeColors();
+  const styles = useStyles(stylesFor);
   const [text, setText] = useState('');
   const scale = useSharedValue(1);
   const animStyle = useAnimatedStyle(() => ({
     transform: [{ scale: scale.value }],
   }));
 
+  const trimmed = text.trim();
+  const disabled = !trimmed;
+  // Показываем счётчик только у длинных сообщений, чтобы не шуметь.
+  const showCounter = text.length > Limits.messageMax - 500;
+
   const handleSend = () => {
-    if (!text.trim()) return;
-    onSend(text.trim());
+    if (!trimmed) return;
+    onSend(trimmed);
     setText('');
   };
-
-  const disabled = !text.trim();
 
   return (
     <KeyboardAvoidingView
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
       <View style={styles.container}>
-        <Pressable style={styles.iconBtn} hitSlop={8}>
-          <Ionicons name="attach-outline" size={24} color={colors.textMuted} />
-        </Pressable>
-
         <View style={styles.inputWrap}>
           <TextInput
             value={text}
@@ -53,15 +57,18 @@ export function MessageInput({ onSend }: Props) {
             placeholderTextColor={colors.textMuted}
             style={styles.input}
             multiline
-            maxLength={2000}
+            maxLength={Limits.messageMax}
           />
-          <Pressable hitSlop={8}>
-            <Ionicons
-              name="happy-outline"
-              size={22}
-              color={colors.textMuted}
-            />
-          </Pressable>
+          {showCounter ? (
+            <Text
+              style={[
+                styles.counter,
+                text.length >= Limits.messageMax && styles.counterFull,
+              ]}
+            >
+              {text.length}/{Limits.messageMax}
+            </Text>
+          ) : null}
         </View>
 
         <AnimatedPressable
@@ -82,7 +89,7 @@ export function MessageInput({ onSend }: Props) {
   );
 }
 
-const styles = StyleSheet.create({
+const stylesFor = (colors: ThemeColors) => StyleSheet.create({
   container: {
     flexDirection: 'row',
     alignItems: 'flex-end',
@@ -93,13 +100,10 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     borderTopColor: colors.borderColor,
   },
-  iconBtn: {
-    padding: 6,
-  },
   inputWrap: {
     flex: 1,
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'flex-end',
     gap: 8,
     backgroundColor: colors.primaryBg,
     borderRadius: 22,
@@ -114,6 +118,12 @@ const styles = StyleSheet.create({
     padding: 0,
     maxHeight: 100,
   },
+  counter: {
+    fontSize: 11,
+    color: colors.textMuted,
+    paddingBottom: 2,
+  },
+  counterFull: { color: colors.danger },
   sendBtn: {
     width: 40,
     height: 40,

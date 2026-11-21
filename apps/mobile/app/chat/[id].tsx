@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -8,6 +8,8 @@ import {
   ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -15,20 +17,107 @@ import { useLocalSearchParams, router } from 'expo-router';
 import { Avatar } from '../../components/Avatar';
 import { MessageBubble } from '../../components/MessageBubble';
 import { MessageInput } from '../../components/MessageInput';
+import { ConfirmModal } from '../../components/ConfirmModal';
 import { useChatMessages, ChatMessage } from '../../hooks/useChats';
-import { colors } from '../../theme/colors';
+import { toInitials } from '../../lib/format';
+import type { ThemeColors } from '../../theme/colors';
+import { useStyles, useThemeColors } from '../../theme/theme';
+
+/** Насколько близко к низу считаем, что мы «внизу». */
+const BOTTOM_THRESHOLD = 40;
+/** Порог у верха, после которого догружаем историю. */
+const TOP_THRESHOLD = 40;
 
 export default function ChatScreen() {
+  const colors = useThemeColors();
+  const styles = useStyles(stylesFor);
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { messages, chat, loading, error, sendMessage } = useChatMessages(
-    String(id),
-  );
+  const {
+    messages,
+    chat,
+    loading,
+    loadingOlder,
+    hasMore,
+    error,
+    deleted,
+    sendMessage,
+    retryMessage,
+    loadOlder,
+    deleteMessage,
+    reload,
+  } = useChatMessages(String(id));
+
   const listRef = useRef<FlatList<ChatMessage>>(null);
+  const atBottomRef = useRef(true);
+  const [atBottom, setAtBottom] = useState(true);
+  const [unread, setUnread] = useState(0);
+  const [pendingDelete, setPendingDelete] = useState<ChatMessage | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const prevCountRef = useRef(0);
+  const firstIdRef = useRef<string | null>(null);
+
+  // Чат удалили (собеседник или мы) — выкидываем в список чатов.
+  useEffect(() => {
+    if (deleted) router.replace('/(tabs)');
+  }, [deleted]);
+
+  // Реагируем на изменения списка: подгрузка истории сверху не должна дёргать
+  // скролл, а новое сообщение — прокручивает к низу, только если мы там.
+  useEffect(() => {
+    const count = messages.length;
+    const firstId = messages[0]?.id ?? null;
+    const prevFirst = firstIdRef.current;
+    const grew = count - prevCountRef.current;
+    firstIdRef.current = firstId;
+    prevCountRef.current = count;
+
+    if (grew <= 0) return;
+    const prepended = prevFirst !== null && prevFirst !== firstId;
+    if (prepended) return;
+
+    if (atBottomRef.current) {
+      listRef.current?.scrollToEnd({ animated: true });
+    } else {
+      setUnread((u) => u + grew);
+    }
+  }, [messages]);
+
+  const scrollToBottom = useCallback(() => {
+    listRef.current?.scrollToEnd({ animated: true });
+    setUnread(0);
+  }, []);
 
   const handleSend = (text: string) => {
     sendMessage(text);
-    setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 50);
+    requestAnimationFrame(() => scrollToBottom());
   };
+
+  const handleScroll = useCallback(
+    (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+      const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent;
+      const distanceFromBottom =
+        contentSize.height - layoutMeasurement.height - contentOffset.y;
+      const bottom = distanceFromBottom < BOTTOM_THRESHOLD;
+      if (bottom !== atBottomRef.current) {
+        atBottomRef.current = bottom;
+        setAtBottom(bottom);
+      }
+      if (bottom) setUnread(0);
+      if (contentOffset.y < TOP_THRESHOLD) void loadOlder();
+    },
+    [loadOlder],
+  );
+
+  const confirmDelete = useCallback(async () => {
+    if (!pendingDelete) return;
+    setDeleting(true);
+    try {
+      await deleteMessage(pendingDelete.id);
+      setPendingDelete(null);
+    } finally {
+      setDeleting(false);
+    }
+  }, [deleteMessage, pendingDelete]);
 
   const roomTitle = chat
     ? chat.type === 'private'
@@ -36,13 +125,7 @@ export default function ChatScreen() {
       : chat.name ?? 'Чат'
     : 'Чат';
 
-  const initials = roomTitle
-    .split(' ')
-    .map((w) => w[0])
-    .filter(Boolean)
-    .slice(0, 2)
-    .join('')
-    .toUpperCase();
+  const initials = toInitials(roomTitle);
 
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
@@ -72,56 +155,113 @@ export default function ChatScreen() {
               {chat?.type === 'private' ? 'личный чат' : 'общий чат'}
             </Text>
           </View>
-
-          <Pressable hitSlop={10} style={styles.callBtn}>
-            <Ionicons name="call-outline" size={22} color={colors.primary} />
-          </Pressable>
         </View>
 
-        {error ? (
+        {error && !chat ? (
           <View style={styles.center}>
             <Ionicons
-              name="lock-closed-outline"
+              name="cloud-offline-outline"
               size={44}
               color={colors.textMuted}
             />
             <Text style={styles.errorText}>{error}</Text>
+            <Pressable onPress={reload} style={styles.retryBtn}>
+              <Text style={styles.retryText}>Повторить</Text>
+            </Pressable>
           </View>
         ) : loading ? (
           <View style={styles.center}>
             <ActivityIndicator color={colors.primary} />
           </View>
         ) : (
-          <FlatList
-            ref={listRef}
-            data={messages}
-            keyExtractor={(m) => m.id}
-            renderItem={({ item }) => (
-              <MessageBubble
-                text={item.text}
-                time={item.time}
-                outgoing={item.outgoing}
-                authorUsername={item.authorUsername}
-              />
-            )}
-            contentContainerStyle={styles.list}
-            showsVerticalScrollIndicator={false}
-            keyboardShouldPersistTaps="handled"
-            ListEmptyComponent={
-              <View style={styles.center}>
-                <Text style={styles.emptyText}>Сообщений пока нет</Text>
-              </View>
-            }
-          />
+          <View style={styles.flex}>
+            <FlatList
+              ref={listRef}
+              data={messages}
+              keyExtractor={(m) => m.id}
+              renderItem={({ item }) => (
+                <MessageBubble
+                  text={item.text}
+                  time={item.time}
+                  outgoing={item.outgoing}
+                  authorUsername={item.authorUsername}
+                  pending={item.pending}
+                  failed={item.failed}
+                  onRetry={() => retryMessage(item.id)}
+                  onLongPress={
+                    item.outgoing && !item.pending && !item.failed
+                      ? () => setPendingDelete(item)
+                      : undefined
+                  }
+                />
+              )}
+              contentContainerStyle={styles.list}
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+              scrollEventThrottle={16}
+              onScroll={handleScroll}
+              maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
+              ListHeaderComponent={
+                hasMore ? (
+                  <Pressable
+                    onPress={() => void loadOlder()}
+                    disabled={loadingOlder}
+                    style={styles.loadOlder}
+                  >
+                    {loadingOlder ? (
+                      <ActivityIndicator size="small" color={colors.primary} />
+                    ) : (
+                      <Text style={styles.loadOlderText}>Загрузить ещё</Text>
+                    )}
+                  </Pressable>
+                ) : null
+              }
+              ListEmptyComponent={
+                <View style={styles.center}>
+                  <Text style={styles.emptyText}>Сообщений пока нет</Text>
+                </View>
+              }
+            />
+
+            {!atBottom ? (
+              <Pressable style={styles.scrollDown} onPress={scrollToBottom}>
+                <Ionicons
+                  name="chevron-down"
+                  size={22}
+                  color={colors.primary}
+                />
+                {unread > 0 ? (
+                  <View style={styles.badge}>
+                    <Text style={styles.badgeText}>
+                      {unread > 99 ? '99+' : unread}
+                    </Text>
+                  </View>
+                ) : null}
+              </Pressable>
+            ) : null}
+          </View>
         )}
 
         <MessageInput onSend={handleSend} />
       </KeyboardAvoidingView>
+
+      <ConfirmModal
+        visible={pendingDelete !== null}
+        title="Удалить сообщение?"
+        message="Сообщение будет удалено у всех участников чата."
+        confirmLabel="Удалить"
+        destructive
+        loading={deleting}
+        onConfirm={() => void confirmDelete()}
+        onCancel={() => {
+          if (!deleting) setPendingDelete(null);
+        }}
+      />
     </SafeAreaView>
   );
 }
 
-const styles = StyleSheet.create({
+const stylesFor = (colors: ThemeColors) => StyleSheet.create({
   safe: { flex: 1, backgroundColor: colors.bgLight },
   flex: { flex: 1 },
   header: {
@@ -137,7 +277,6 @@ const styles = StyleSheet.create({
   back: { padding: 4 },
   name: { fontSize: 16, fontWeight: '700', color: colors.textPrimary },
   status: { fontSize: 12, color: colors.textMuted, marginTop: 1 },
-  callBtn: { padding: 8 },
   list: { paddingHorizontal: 16, paddingVertical: 12, gap: 2 },
   center: {
     flex: 1,
@@ -151,5 +290,54 @@ const styles = StyleSheet.create({
     color: colors.textMuted,
     textAlign: 'center',
   },
+  retryBtn: {
+    paddingHorizontal: 20,
+    paddingVertical: 10,
+    borderRadius: 10,
+    backgroundColor: colors.primaryBg,
+  },
+  retryText: { fontSize: 14, fontWeight: '600', color: colors.primary },
   emptyText: { fontSize: 14, color: colors.textMuted },
+  loadOlder: {
+    alignSelf: 'center',
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    marginBottom: 8,
+    borderRadius: 14,
+    backgroundColor: colors.primaryBg,
+    minWidth: 140,
+    alignItems: 'center',
+  },
+  loadOlderText: { fontSize: 13, fontWeight: '600', color: colors.primary },
+  scrollDown: {
+    position: 'absolute',
+    right: 16,
+    bottom: 16,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: colors.bgWhite,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: colors.borderColor,
+    shadowColor: '#000',
+    shadowOpacity: 0.12,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 5,
+  },
+  badge: {
+    position: 'absolute',
+    top: -4,
+    right: -4,
+    minWidth: 20,
+    height: 20,
+    borderRadius: 10,
+    paddingHorizontal: 5,
+    backgroundColor: colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  badgeText: { color: '#fff', fontSize: 11, fontWeight: '700' },
 });

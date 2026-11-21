@@ -15,7 +15,8 @@ import { PrimaryButton } from './PrimaryButton';
 import { apiRequest } from '../lib/api';
 import { errorMessage } from '../lib/error-message';
 import { getToken } from '../lib/auth-storage';
-import { colors } from '../theme/colors';
+import type { ThemeColors } from '../theme/colors';
+import { useStyles, useThemeColors } from '../theme/theme';
 import type { Room } from '@messenger/shared';
 
 interface Props {
@@ -25,6 +26,8 @@ interface Props {
 }
 
 export function NewDirectChatModal({ visible, onClose, onCreated }: Props) {
+  const colors = useThemeColors();
+  const styles = useStyles(stylesFor);
   const [username, setUsername] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -137,7 +140,7 @@ export function NewDirectChatModal({ visible, onClose, onCreated }: Props) {
   );
 }
 
-const styles = StyleSheet.create({
+const stylesFor = (colors: ThemeColors) => StyleSheet.create({
   backdrop: {
     flex: 1,
     backgroundColor: 'rgba(0,0,0,0.4)',

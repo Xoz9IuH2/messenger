@@ -3,13 +3,11 @@ import { useChats } from '../lib/chats-context';
 import { MobileChatsView } from '../views/mobile/MobileChatsView';
 import { MobileChatRoom } from '../views/mobile/MobileChatRoom';
 import { MobileUsersView } from '../views/mobile/MobileUsersView';
-import { MobileWalletView } from '../views/mobile/MobileWalletView';
 import { MobileCryptoView } from '../views/mobile/MobileCryptoView';
 import { MobileProfileView } from '../views/mobile/MobileProfileView';
 import { MobileSettingsView } from '../views/mobile/MobileSettingsView';
 
 export type MobileView =
-  | 'wallet'
   | 'crypto'
   | 'chats'
   | 'users'
@@ -33,7 +31,6 @@ export function MobileApp() {
   return (
     <div className="mobile-app">
       <div className="mobile-screen">
-        {view === 'wallet' && <MobileWalletView />}
         {view === 'crypto' && <MobileCryptoView />}
         {view === 'chats' && <MobileChatsView />}
         {view === 'users' && <MobileUsersView />}
@@ -59,13 +56,6 @@ export function MobileApp() {
             id="users"
             icon="fa-user-friends"
             label="Пользователи"
-            current={view}
-            onSelect={setView}
-          />
-          <MobileNavItem
-            id="wallet"
-            icon="fa-wallet"
-            label="Кошелёк"
             current={view}
             onSelect={setView}
           />

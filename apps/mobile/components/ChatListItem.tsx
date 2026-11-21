@@ -8,7 +8,8 @@ import Animated, {
   interpolateColor,
 } from 'react-native-reanimated';
 import { Avatar } from './Avatar';
-import { colors } from '../theme/colors';
+import type { ThemeColors } from '../theme/colors';
+import { useStyles } from '../theme/theme';
 
 interface Props {
   initials: string;
@@ -29,6 +30,7 @@ export function ChatListItem({
   justUpdated,
   onPress,
 }: Props) {
+  const styles = useStyles(stylesFor);
   const scale = useSharedValue(1);
   const highlight = useSharedValue(0);
 
@@ -76,7 +78,7 @@ export function ChatListItem({
   );
 }
 
-const styles = StyleSheet.create({
+const stylesFor = (colors: ThemeColors) => StyleSheet.create({
   container: {
     flexDirection: 'row',
     alignItems: 'center',

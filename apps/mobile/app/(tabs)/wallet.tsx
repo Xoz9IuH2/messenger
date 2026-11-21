@@ -10,9 +10,12 @@ import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import Animated, { FadeIn } from 'react-native-reanimated';
 import { useWallet, Asset, Transaction } from '../../hooks/useWallet';
-import { colors, gradients, shadows } from '../../theme/colors';
+import { gradients, shadows, type ThemeColors } from '../../theme/colors';
+import { useStyles, useThemeColors } from '../../theme/theme';
 
 export default function WalletScreen() {
+  const colors = useThemeColors();
+  const styles = useStyles(stylesFor);
   const { data } = useWallet();
   if (!data) return <SafeAreaView style={styles.safe} />;
 
@@ -87,6 +90,8 @@ function ActionButton({
   icon: keyof typeof Ionicons.glyphMap;
   label: string;
 }) {
+  const styles = useStyles(stylesFor);
+
   return (
     <Pressable style={styles.action}>
       <Ionicons name={icon} size={18} color="#fff" />
@@ -96,6 +101,8 @@ function ActionButton({
 }
 
 function AssetRow({ asset, index }: { asset: Asset; index: number }) {
+  const colors = useThemeColors();
+  const styles = useStyles(stylesFor);
   const change =
     asset.changePercent === 0
       ? '0,0%'
@@ -139,6 +146,9 @@ function TxRow({
   index: number;
   last?: boolean;
 }) {
+  const colors = useThemeColors();
+  const styles = useStyles(stylesFor);
+
   return (
     <Animated.View entering={FadeIn.delay(index * 40).duration(200)}>
       <View style={[styles.txRow, !last && styles.txDivider]}>
@@ -181,7 +191,7 @@ function formatUsd(n: number) {
     .replace(/,/g, ' ');
 }
 
-const styles = StyleSheet.create({
+const stylesFor = (colors: ThemeColors) => StyleSheet.create({
   safe: { flex: 1, backgroundColor: colors.bgWhite },
   header: {
     flexDirection: 'row',

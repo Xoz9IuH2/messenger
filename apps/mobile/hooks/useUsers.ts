@@ -118,7 +118,6 @@ export function useContacts() {
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    console.log('[useContacts] load start');   // ← ЛОГ 1
     setLoading(true);
     setError(null);
     try {
@@ -129,12 +128,10 @@ export function useContacts() {
         return;
       }
       const rooms = await apiRequest<Room[]>('/rooms', { token });
-            console.log('[useContacts] rooms from server:', rooms.length);   // ← ЛОГ 2
 
       const items = rooms
         .map(roomToContact)
         .filter((x): x is ContactItem => x !== null);
-              console.log('[useContacts] contacts after filter:', items.length);   // ← ЛОГ 3
 
       setContacts(items);
     } catch (e: unknown) {

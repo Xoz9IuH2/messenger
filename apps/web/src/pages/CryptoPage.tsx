@@ -1,24 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { CryptoCoin, CryptoMarketsResponse } from '@messenger/shared';
-import { API_URL } from '../config';
-
-const usd = new Intl.NumberFormat('en-US', {
-  style: 'currency',
-  currency: 'USD',
-  maximumFractionDigits: 2,
-});
-
-const compactUsd = new Intl.NumberFormat('en-US', {
-  style: 'currency',
-  currency: 'USD',
-  notation: 'compact',
-  maximumFractionDigits: 1,
-});
-
-function formatChange(value: number): string {
-  const sign = value > 0 ? '+' : '';
-  return `${sign}${value.toFixed(2)}%`;
-}
+import {
+  formatChangePercent,
+  formatCompactUsd,
+  formatUsd,
+  type CryptoCoin,
+  type CryptoMarketsResponse,
+} from '@messenger/shared';
+import { apiRequest } from '../lib/api';
 
 export function CryptoPage() {
   const [data, setData] = useState<CryptoMarketsResponse | null>(null);
@@ -29,9 +17,7 @@ export function CryptoPage() {
     setLoading(true);
     setError(null);
     try {
-      const response = await fetch(`${API_URL}/crypto/markets`);
-      if (!response.ok) throw new Error('Не удалось загрузить курсы');
-      const payload = (await response.json()) as CryptoMarketsResponse;
+      const payload = await apiRequest<CryptoMarketsResponse>('/crypto/markets');
       setData(payload);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Ошибка загрузки');
@@ -92,11 +78,11 @@ export function CryptoPage() {
                         </div>
                       </div>
                     </td>
-                    <td>{usd.format(coin.currentPrice)}</td>
+                    <td>{formatUsd(coin.currentPrice)}</td>
                     <td className={up ? 'up' : 'down'}>
-                      {formatChange(coin.priceChangePercentage24h)}
+                      {formatChangePercent(coin.priceChangePercentage24h)}
                     </td>
-                    <td>{compactUsd.format(coin.marketCap)}</td>
+                    <td>{formatCompactUsd(coin.marketCap)}</td>
                   </tr>
                 );
               })}

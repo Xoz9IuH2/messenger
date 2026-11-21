@@ -1,7 +1,5 @@
 import { useState } from 'react';
 import { useAuth } from '../lib/auth-context';
-import { useChats } from '../lib/chats-context';
-import { WalletView } from '../views/WalletView';
 import { CryptoPage } from './CryptoPage';
 import { ChatsListView } from '../views/ChatsListView';
 import { UsersView } from '../views/UsersView';
@@ -12,7 +10,6 @@ import { toInitials } from '../lib/format';
 
 
 export type ViewId =
-  | 'wallet'
   | 'crypto'
   | 'chats'
   | 'users'
@@ -26,7 +23,6 @@ interface ViewDef {
 }
 
 const VIEWS: ViewDef[] = [
-  { id: 'wallet', label: 'Кошелёк', icon: 'fa-wallet' },
   { id: 'crypto', label: 'Крипта', icon: 'fa-chart-line' },
   { id: 'chats', label: 'Чаты', icon: 'fa-comment-dots' },
   { id: 'users', label: 'Пользователи', icon: 'fa-user-friends' },
@@ -37,8 +33,7 @@ const VIEWS: ViewDef[] = [
 
 export function DesktopApp() {
   const { user, logout } = useAuth();
-  const [view, setView] = useState<ViewId>('wallet');
-  const { activeRoom } = useChats();
+  const [view, setView] = useState<ViewId>('chats');
 
   const initials = toInitials(user.username);
 
@@ -60,7 +55,6 @@ export function DesktopApp() {
             >
               <i className={`fas ${v.icon}`} />
               <span>{v.label}</span>
-              {v.id === 'chats' && activeRoom ? null : null}
             </button>
           ))}
         </nav>
@@ -85,7 +79,6 @@ export function DesktopApp() {
       </aside>
 
       <section className="desktop-content">
-        {view === 'wallet' && <WalletView />}
         {view === 'crypto' && <CryptoPage />}
         {view === 'chats' && <ChatsListView />}
         {view === 'users' && <UsersView />}

@@ -13,10 +13,12 @@ import { Limits } from '@messenger/shared';
 import { AuthInput } from '../../components/AuthInput';
 import { PrimaryButton } from '../../components/PrimaryButton';
 import { useAuth } from '../../hooks/useAuth';
-import { colors } from '../../theme/colors';
+import type { ThemeColors } from '../../theme/colors';
+import { useStyles } from '../../theme/theme';
 import { stripAt } from '../../lib/format';
 
 export default function RegisterScreen() {
+  const styles = useStyles(stylesFor);
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [password2, setPassword2] = useState('');
@@ -110,7 +112,7 @@ export default function RegisterScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const stylesFor = (colors: ThemeColors) => StyleSheet.create({
   safe: { flex: 1, backgroundColor: colors.bgWhite },
   content: { flex: 1, padding: 24, justifyContent: 'space-between' },
   brand: { alignItems: 'center', marginTop: 60 },

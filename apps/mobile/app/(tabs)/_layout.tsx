@@ -1,10 +1,11 @@
 import { Tabs } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { colors } from '../../theme/colors';
+import { useThemeColors } from '../../theme/theme';
 
 export default function TabsLayout() {
   const insets = useSafeAreaInsets();
+  const colors = useThemeColors();
 
   return (
     <Tabs
@@ -44,12 +45,23 @@ export default function TabsLayout() {
         }}
       />
       <Tabs.Screen
+        name="contacts"
+        options={{
+          title: 'Контакты',
+          tabBarIcon: ({ color, size }) => (
+            <Ionicons name="phone-portrait-outline" size={size} color={color} />
+          ),
+        }}
+      />
+      {/*
+        Кошелёк — заглушка (useWallet.ts: TODO заменить на fetch('/api/wallet')),
+        поэтому вкладку прячем, пока нет реального API. Экран остаётся доступным
+        по прямому маршруту и легко возвращается удалением href: null.
+      */}
+      <Tabs.Screen
         name="wallet"
         options={{
-          title: 'Кошелёк',
-          tabBarIcon: ({ color, size }) => (
-            <Ionicons name="wallet-outline" size={size} color={color} />
-          ),
+          href: null,
         }}
       />
       <Tabs.Screen

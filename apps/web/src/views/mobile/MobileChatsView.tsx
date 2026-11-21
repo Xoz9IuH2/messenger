@@ -16,6 +16,16 @@ export function MobileChatsView() {
   const [pendingDelete, setPendingDelete] = useState<Room | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [retrying, setRetrying] = useState(false);
+
+  async function retry() {
+    setRetrying(true);
+    try {
+      await reload();
+    } finally {
+      setRetrying(false);
+    }
+  }
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -65,7 +75,19 @@ export function MobileChatsView() {
           />
         </div>
 
-        {error ? <div className="banner error">{error}</div> : null}
+        {error ? (
+          <div className="banner error">
+            <span>{error}</span>
+            <button
+              type="button"
+              className="banner-retry"
+              onClick={() => void retry()}
+              disabled={retrying}
+            >
+              {retrying ? 'Повтор…' : 'Повторить'}
+            </button>
+          </div>
+        ) : null}
 
         {loading ? (
           <div className="empty">Загрузка…</div>

@@ -6,7 +6,8 @@ import Animated, {
   withDelay,
 } from 'react-native-reanimated';
 import { useEffect } from 'react';
-import { colors } from '../theme/colors';
+import type { ThemeColors } from '../theme/colors';
+import { useStyles, useThemeColors } from '../theme/theme';
 
 interface Props {
   initials: string;
@@ -20,11 +21,14 @@ interface Props {
 export function Avatar({
   initials,
   size = 52,
-  color = colors.primary,
+  color,
   online,
   borderColor = '#fff',
   delay = 0,
 }: Props) {
+  const colors = useThemeColors();
+  const styles = useStyles(stylesFor);
+  const bgColor = color ?? colors.primary;
   const scale = useSharedValue(0.85);
   const opacity = useSharedValue(0);
 
@@ -42,7 +46,7 @@ export function Avatar({
     width: size,
     height: size,
     borderRadius: size / 2,
-    backgroundColor: color,
+    backgroundColor: bgColor,
   };
 
   return (
@@ -67,7 +71,7 @@ export function Avatar({
   );
 }
 
-const styles = StyleSheet.create({
+const stylesFor = (colors: ThemeColors) => StyleSheet.create({
   wrap: { alignItems: 'center', justifyContent: 'center' },
   initials: { color: '#fff', fontWeight: '700' },
   online: {

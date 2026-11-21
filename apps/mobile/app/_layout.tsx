@@ -3,14 +3,43 @@ import { Stack, router, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { View, ActivityIndicator, StyleSheet } from 'react-native';
-import { getToken } from '../lib/auth-storage';
-import { onAuthChanged } from '../lib/auth-events';
+import * as Notifications from 'expo-notifications';
+import { getToken, removeToken } from '../lib/auth-storage';
+import { onAuthChanged, emitAuthChanged } from '../lib/auth-events';
+import { setUnauthorizedHandler } from '../lib/api';
 import { connectSocket, disconnectSocket } from '../lib/socket';
+import { configureNotifications, registerForPush } from '../lib/push';
 import { useGlobalChatEvents } from '../hooks/useGlobalChatEvents';
 import { ChatsProvider } from '../lib/chats-context';
-import { colors } from '../theme/colors';
+import type { ThemeColors } from '../theme/colors';
+import {
+  ThemeProvider,
+  useStyles,
+  useTheme,
+  useThemeColors,
+} from '../theme/theme';
+
+/** Открыть чат из пуша: сервер кладёт id комнаты в data.roomId. */
+function openChatFromData(data: unknown): void {
+  if (typeof data !== 'object' || data === null) return;
+  const roomId = (data as Record<string, unknown>).roomId;
+  if (typeof roomId === 'string' && roomId) {
+    router.push(`/chat/${roomId}`);
+  }
+}
 
 export default function RootLayout() {
+  return (
+    <ThemeProvider>
+      <RootNavigator />
+    </ThemeProvider>
+  );
+}
+
+function RootNavigator() {
+  const colors = useThemeColors();
+  const styles = useStyles(stylesFor);
+  const { scheme } = useTheme();
   const segments = useSegments();
   const [ready, setReady] = useState(false);
   const [authed, setAuthed] = useState(false);
@@ -40,11 +69,51 @@ export default function RootLayout() {
     if (authed) {
       (async () => {
         const token = await getToken();
-        if (token) connectSocket(token);
+        if (token) {
+          connectSocket(token);
+          // Регистрируем push при каждом старте и после логина. Повторный
+          // POST идемпотентен; если разрешение не дано — просто пропускаем.
+          try {
+            await registerForPush();
+          } catch {
+            // Без пушей приложение продолжает работать.
+          }
+        }
       })();
     } else {
       disconnectSocket();
     }
+  }, [ready, authed]);
+
+  // Протух токен (любой запрос вернул 401) — чистим сессию, эффект ниже
+  // сам выкинет на экран входа.
+  useEffect(() => {
+    setUnauthorizedHandler(() => {
+      void removeToken().then(() => emitAuthChanged());
+    });
+    return () => setUnauthorizedHandler(null);
+  }, []);
+
+  // Обработчик уведомлений — один раз за запуск.
+  useEffect(() => {
+    configureNotifications();
+  }, []);
+
+  // Тап по уведомлению (приложение живо) открывает нужный чат.
+  useEffect(() => {
+    const sub = Notifications.addNotificationResponseReceivedListener((res) => {
+      openChatFromData(res.notification.request.content.data);
+    });
+    return () => sub.remove();
+  }, []);
+
+  // Холодный старт из пуша: приложение подняли тапом по уведомлению.
+  useEffect(() => {
+    if (!ready || !authed) return;
+    void (async () => {
+      const res = await Notifications.getLastNotificationResponseAsync();
+      if (res) openChatFromData(res.notification.request.content.data);
+    })();
   }, [ready, authed]);
 
   useGlobalChatEvents();
@@ -71,7 +140,7 @@ export default function RootLayout() {
 
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
-      <StatusBar style="dark" />
+      <StatusBar style={scheme === 'dark' ? 'light' : 'dark'} />
       <ChatsProvider>
         <Stack screenOptions={{ headerShown: false }} />
       </ChatsProvider>
@@ -79,7 +148,7 @@ export default function RootLayout() {
   );
 }
 
-const styles = StyleSheet.create({
+const stylesFor = (colors: ThemeColors) => StyleSheet.create({
   splash: {
     flex: 1,
     alignItems: 'center',

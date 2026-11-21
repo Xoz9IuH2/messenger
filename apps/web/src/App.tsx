@@ -5,6 +5,7 @@ import { AuthContext } from './lib/auth-context';
 import { ChatsProvider } from './lib/chats-context';
 import { LayoutProvider, useLayout } from './lib/layout-context';
 import { ThemeProvider } from './lib/theme-context';
+import { setUnauthorizedHandler } from './lib/api';
 import { connectSocket, disconnectSocket } from './lib/socket';
 import { DesktopApp } from './pages/DesktopApp';
 import { MobileApp } from './pages/MobileApp';
@@ -30,10 +31,8 @@ function SocketScope({
   children: React.ReactNode;
 }) {
   useEffect(() => {
-    console.log('[SocketScope] connecting socket');
     connectSocket(token);
     return () => {
-      console.log('[SocketScope] disconnecting socket');
       disconnectSocket();
     };
   }, [token]);
@@ -42,6 +41,13 @@ function SocketScope({
 }
 
 export function App({ user, token, onAuthed, onLogout }: AppProps) {
+  // Протух токен (любой запрос вернул 401) — разлогиниваем, AuthContext
+  // и маршруты сами перекинут на экран входа.
+  useEffect(() => {
+    setUnauthorizedHandler(onLogout);
+    return () => setUnauthorizedHandler(null);
+  }, [onLogout]);
+
   return (
     <ThemeProvider>
       {!user || !token ? (

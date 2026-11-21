@@ -1,6 +1,7 @@
 import { View, TextInput, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { colors } from '../theme/colors';
+import type { ThemeColors } from '../theme/colors';
+import { useStyles, useThemeColors } from '../theme/theme';
 
 export function SearchBar({
   placeholder = 'Поиск',
@@ -11,6 +12,9 @@ export function SearchBar({
   value?: string;
   onChangeText?: (t: string) => void;
 }) {
+  const colors = useThemeColors();
+  const styles = useStyles(stylesFor);
+
   return (
     <View style={styles.container}>
       <Ionicons name="search" size={18} color={colors.textMuted} />
@@ -25,7 +29,7 @@ export function SearchBar({
   );
 }
 
-const styles = StyleSheet.create({
+const stylesFor = (colors: ThemeColors) => StyleSheet.create({
   container: {
     flexDirection: 'row',
     alignItems: 'center',

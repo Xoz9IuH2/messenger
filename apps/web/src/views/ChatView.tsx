@@ -1,8 +1,9 @@
 import { FormEvent, useEffect, useRef, useState } from 'react';
-import { RoomType } from '@messenger/shared';
+import { Limits, RoomType } from '@messenger/shared';
 import { useAuth } from '../lib/auth-context';
 import { useChats } from '../lib/chats-context';
-import { useChatMessages } from '../hooks/useChats';
+import { useChatMessages, type UiMessage } from '../hooks/useChats';
+import { ConfirmDialog } from '../components/ConfirmDialog';
 import { formatTime, toInitials } from '../lib/format';
 
 function roomLabel(room: {
@@ -14,17 +15,58 @@ function roomLabel(room: {
   return room.peer?.username ?? 'Личка';
 }
 
+/** Сколько пикселей от верха считаем «у верха» — после этого догружаем историю. */
+const TOP_THRESHOLD = 48;
+
 export function ChatView() {
   const { user } = useAuth();
   const { activeRoom } = useChats();
-  const { messages, loading, error, send } = useChatMessages(
-    activeRoom?.id ?? null,
-  );
+  const {
+    messages,
+    loading,
+    loadingOlder,
+    hasMore,
+    error,
+    send,
+    retry,
+    loadOlder,
+    remove,
+    reload,
+  } = useChatMessages(activeRoom?.id ?? null);
   const [text, setText] = useState('');
+  const [pendingDelete, setPendingDelete] = useState<UiMessage | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [atBottom, setAtBottom] = useState(true);
+  const [unread, setUnread] = useState(0);
   const listRef = useRef<HTMLDivElement | null>(null);
+  const firstIdRef = useRef<string | null>(null);
+  const prevHeightRef = useRef(0);
+  const prevCountRef = useRef(0);
+  const atBottomRef = useRef(true);
 
+  // Догрузка истории вверх не должна «прыгать»: удерживаем позицию скролла.
+  // Новое сообщение снизу — прокручиваем к низу, если мы там; иначе копим
+  // счётчик непрочитанных и показываем кнопку «вниз».
   useEffect(() => {
-    listRef.current?.scrollTo({ top: listRef.current.scrollHeight });
+    const el = listRef.current;
+    if (!el) return;
+    const count = messages.length;
+    const firstId = messages[0]?.id ?? null;
+    const prevFirst = firstIdRef.current;
+    const grew = count - prevCountRef.current;
+    firstIdRef.current = firstId;
+    prevCountRef.current = count;
+    const prepended = prevFirst !== null && prevFirst !== firstId;
+    if (prepended) {
+      el.scrollTop += el.scrollHeight - prevHeightRef.current;
+      return;
+    }
+    if (grew <= 0) return;
+    if (atBottomRef.current) {
+      el.scrollTo({ top: el.scrollHeight });
+    } else {
+      setUnread((u) => u + grew);
+    }
   }, [messages]);
 
   if (!activeRoom) {
@@ -41,13 +83,51 @@ export function ChatView() {
   }
 
   const label = roomLabel(activeRoom);
+  const trimmed = text.trim();
+  const showCounter = text.length > Limits.messageMax - 500;
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    const payload = text.trim();
-    if (!payload) return;
-    send(payload);
+    if (!trimmed) return;
+    send(trimmed);
     setText('');
+    scrollToBottom();
+  }
+
+  function scrollToBottom() {
+    atBottomRef.current = true;
+    setAtBottom(true);
+    setUnread(0);
+    const el = listRef.current;
+    if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+  }
+
+  function handleScroll() {
+    const el = listRef.current;
+    if (!el) return;
+    const distanceFromBottom =
+      el.scrollHeight - el.clientHeight - el.scrollTop;
+    const bottom = distanceFromBottom < TOP_THRESHOLD;
+    if (bottom !== atBottomRef.current) {
+      atBottomRef.current = bottom;
+      setAtBottom(bottom);
+    }
+    if (bottom) setUnread(0);
+    if (el.scrollTop < TOP_THRESHOLD && hasMore && !loadingOlder) {
+      prevHeightRef.current = el.scrollHeight;
+      void loadOlder();
+    }
+  }
+
+  async function confirmDelete() {
+    if (!pendingDelete) return;
+    setDeleting(true);
+    try {
+      await remove(pendingDelete.id);
+      setPendingDelete(null);
+    } finally {
+      setDeleting(false);
+    }
   }
 
   return (
@@ -62,66 +142,163 @@ export function ChatView() {
               : 'общий чат'}
           </p>
         </div>
-        <div className="chat-header-actions">
-          <button type="button" title="Позвонить">
-            <i className="fas fa-phone-alt" />
-          </button>
-          <button type="button" title="Профиль">
-            <i className="fas fa-info-circle" />
-          </button>
-        </div>
       </div>
 
-      <div className="chat-messages" ref={listRef}>
-        {error ? <div className="banner error">{error}</div> : null}
+      <div className="chat-messages" ref={listRef} onScroll={handleScroll}>
+        {error ? (
+          <div className="banner error">
+            <span>{error}</span>
+            <button
+              type="button"
+              className="banner-retry"
+              onClick={reload}
+            >
+              Повторить
+            </button>
+          </div>
+        ) : null}
+
         {loading ? (
           <div className="empty">Загрузка истории…</div>
         ) : messages.length === 0 ? (
           <div className="empty">Пока нет сообщений. Напиши первым.</div>
         ) : (
-          messages.map((m) => {
-            const mine = m.authorId === user.id;
-            return (
-              <div
-                key={m.id}
-                className={`message ${mine ? 'sent' : 'received'}`}
+          <>
+            {hasMore ? (
+              <button
+                type="button"
+                className="load-older"
+                onClick={() => {
+                  const el = listRef.current;
+                  if (el) prevHeightRef.current = el.scrollHeight;
+                  void loadOlder();
+                }}
+                disabled={loadingOlder}
               >
-                {!mine ? (
-                  <div
-                    style={{
-                      fontSize: 11,
-                      fontWeight: 600,
-                      opacity: 0.7,
-                      marginBottom: 2,
-                    }}
-                  >
-                    @{m.authorUsername}
-                  </div>
-                ) : null}
-                <div>{m.text}</div>
-                <span className="msg-time">{formatTime(m.createdAt)}</span>
-              </div>
-            );
-          })
+                {loadingOlder ? 'Загрузка…' : 'Загрузить историю'}
+              </button>
+            ) : null}
+
+            {messages.map((m) => {
+              const mine = m.authorId === user.id;
+              return (
+                <div
+                  key={m.id}
+                  className={`message ${mine ? 'sent' : 'received'} ${
+                    m.failed ? 'failed' : ''
+                  }`}
+                  onContextMenu={
+                    mine && !m.pending && !m.failed
+                      ? (e) => {
+                          e.preventDefault();
+                          setPendingDelete(m);
+                        }
+                      : undefined
+                  }
+                >
+                  {!mine ? (
+                    <div
+                      style={{
+                        fontSize: 11,
+                        fontWeight: 600,
+                        opacity: 0.7,
+                        marginBottom: 2,
+                      }}
+                    >
+                      @{m.authorUsername}
+                    </div>
+                  ) : null}
+                  <div>{m.text}</div>
+                  <span className="msg-time">
+                    {m.pending ? (
+                      <i className="fas fa-clock" title="Отправляется" />
+                    ) : m.failed ? (
+                      <>
+                        <i className="fas fa-exclamation-circle" />{' '}
+                        <button
+                          type="button"
+                          className="msg-retry"
+                          onClick={() => retry(m.id)}
+                        >
+                          Повторить
+                        </button>
+                      </>
+                    ) : (
+                      formatTime(m.createdAt)
+                    )}
+                  </span>
+                  {mine && !m.pending && !m.failed ? (
+                    <button
+                      type="button"
+                      className="msg-delete"
+                      title="Удалить сообщение"
+                      aria-label="Удалить сообщение"
+                      onClick={() => setPendingDelete(m)}
+                    >
+                      <i className="fas fa-trash" />
+                    </button>
+                  ) : null}
+                </div>
+              );
+            })}
+          </>
         )}
       </div>
 
-      <form className="chat-input-area" onSubmit={submit}>
-        <input
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          placeholder="Сообщение..."
-          aria-label="Сообщение"
-        />
+      {!atBottom ? (
         <button
-          type="submit"
-          className="send-btn"
-          disabled={!text.trim()}
+          type="button"
+          className="chat-scroll-down"
+          onClick={scrollToBottom}
+          aria-label="К последним сообщениям"
         >
+          <i className="fas fa-chevron-down" />
+          {unread > 0 ? (
+            <span className="chat-scroll-badge">
+              {unread > 99 ? '99+' : unread}
+            </span>
+          ) : null}
+        </button>
+      ) : null}
+
+      <form className="chat-input-area" onSubmit={submit}>
+        <div className="composer-field">
+          <input
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            placeholder="Сообщение..."
+            aria-label="Сообщение"
+            maxLength={Limits.messageMax}
+          />
+          {showCounter ? (
+            <span
+              className={`composer-counter ${
+                text.length >= Limits.messageMax ? 'full' : ''
+              }`}
+            >
+              {text.length}/{Limits.messageMax}
+            </span>
+          ) : null}
+        </div>
+        <button type="submit" className="send-btn" disabled={!trimmed}>
           <i className="fas fa-paper-plane" />
           <span>Отправить</span>
         </button>
       </form>
+
+      <ConfirmDialog
+        open={!!pendingDelete}
+        title="Удалить сообщение?"
+        message="Сообщение будет удалено у всех участников чата."
+        confirmLabel="Удалить"
+        cancelLabel="Отмена"
+        destructive
+        loading={deleting}
+        onConfirm={() => void confirmDelete()}
+        onCancel={() => {
+          if (!deleting) setPendingDelete(null);
+        }}
+      />
     </div>
   );
 }

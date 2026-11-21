@@ -1,19 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { CryptoCoin, CryptoMarketsResponse } from '@messenger/shared';
-import { API_URL } from '../../config';
-
-const usd = new Intl.NumberFormat('en-US', {
-  style: 'currency',
-  currency: 'USD',
-  maximumFractionDigits: 2,
-});
-
-
-
-function formatChange(value: number): string {
-  const sign = value > 0 ? '+' : '';
-  return `${sign}${value.toFixed(2)}%`;
-}
+import {
+  formatChangePercent,
+  formatUsd,
+  type CryptoCoin,
+  type CryptoMarketsResponse,
+} from '@messenger/shared';
+import { apiRequest } from '../../lib/api';
 
 export function MobileCryptoView() {
   const [data, setData] = useState<CryptoMarketsResponse | null>(null);
@@ -24,9 +16,7 @@ export function MobileCryptoView() {
     setLoading(true);
     setError(null);
     try {
-      const response = await fetch(`${API_URL}/crypto/markets`);
-      if (!response.ok) throw new Error('Не удалось загрузить курсы');
-      const payload = (await response.json()) as CryptoMarketsResponse;
+      const payload = await apiRequest<CryptoMarketsResponse>('/crypto/markets');
       setData(payload);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Ошибка загрузки');
@@ -80,10 +70,10 @@ export function MobileCryptoView() {
                 </div>
                 <div className="mobile-coin-right">
                   <div className="mobile-coin-price">
-                    {usd.format(coin.currentPrice)}
+                    {formatUsd(coin.currentPrice)}
                   </div>
                   <div className={`mobile-coin-change ${up ? 'up' : 'down'}`}>
-                    {formatChange(coin.priceChangePercentage24h)}
+                    {formatChangePercent(coin.priceChangePercentage24h)}
                   </div>
                 </div>
               </div>

@@ -1,6 +1,7 @@
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { colors } from '../theme/colors';
+import type { ThemeColors } from '../theme/colors';
+import { useStyles, useThemeColors } from '../theme/theme';
 
 interface Props {
   icon: keyof typeof Ionicons.glyphMap;
@@ -10,6 +11,9 @@ interface Props {
 }
 
 export function SettingLink({ icon, title, subtitle, onPress }: Props) {
+  const colors = useThemeColors();
+  const styles = useStyles(stylesFor);
+
   return (
     <Pressable style={styles.row} onPress={onPress}>
       <View style={styles.iconWrap}>
@@ -24,7 +28,7 @@ export function SettingLink({ icon, title, subtitle, onPress }: Props) {
   );
 }
 
-const styles = StyleSheet.create({
+const stylesFor = (colors: ThemeColors) => StyleSheet.create({
   row: {
     flexDirection: 'row',
     alignItems: 'center',

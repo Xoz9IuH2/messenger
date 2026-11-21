@@ -4,12 +4,18 @@ import { getSocket } from '../lib/socket';
 import { onSocketReady } from '../lib/socket';
 import { getToken, getUser } from '../lib/auth-storage';
 import { errorMessage } from '../lib/error-message';
+import { formatPreviewTime, formatTime, toInitials } from '../lib/format';
 import { setActiveChat } from '../lib/active-chat';
 import {
+  Limits,
+  prependMessages,
+  roomDisplayName,
+  roomPreviewText,
   WsEvents,
   type Message,
   type MessagePage,
   type Room,
+  type RoomDeletedPayload,
   type SendMessagePayload,
   type WsError,
 } from '@messenger/shared';
@@ -31,6 +37,25 @@ export interface ChatMessage {
   outgoing: boolean;
   authorUsername: string;
   date?: string;
+  /** Оптимистично показано, ждём подтверждения сервером. */
+  pending?: boolean;
+  /** Отправка не удалась — можно повторить тапом. */
+  failed?: boolean;
+}
+
+export interface ChatMessagesState {
+  messages: ChatMessage[];
+  chat: Room | null;
+  loading: boolean;
+  loadingOlder: boolean;
+  hasMore: boolean;
+  error: string | null;
+  deleted: boolean;
+  sendMessage: (text: string) => void;
+  retryMessage: (id: string) => void;
+  loadOlder: () => Promise<void>;
+  deleteMessage: (id: string) => Promise<void>;
+  reload: () => void;
 }
 
 export interface ChatState {
@@ -43,21 +68,12 @@ export interface ChatState {
   reload: (silent?: boolean, highlightRoomId?: string) => Promise<void>;
 }
 
-function toInitials(source: string): string {
-  const parts = source.split(/[\s_.-]+/).filter(Boolean);
-  if (parts.length === 0) return '?';
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return (parts[0][0] + parts[1][0]).toUpperCase();
-}
-
 function roomToPreview(room: Room, justUpdated = false): ChatPreview {
   const isPrivate = room.type === 'private';
 
-  const name = isPrivate
-    ? room.peer?.username ?? 'Личка'
-    : room.name ?? 'Чат';
+  const name = roomDisplayName(room);
 
-  const preview = room.lastMessage?.text ?? 'Нет сообщений';
+  const preview = roomPreviewText(room);
 
   const time = room.lastMessage
     ? formatPreviewTime(room.lastMessage.createdAt)
@@ -72,31 +88,6 @@ function roomToPreview(room: Room, justUpdated = false): ChatPreview {
     isGroup: !isPrivate,
     justUpdated,
   };
-}
-
-function formatPreviewTime(iso: string): string {
-  const d = new Date(iso);
-  const now = new Date();
-  const sameDay =
-    d.getFullYear() === now.getFullYear() &&
-    d.getMonth() === now.getMonth() &&
-    d.getDate() === now.getDate();
-
-  if (sameDay) {
-    return `${d.getHours().toString().padStart(2, '0')}:${d
-      .getMinutes()
-      .toString()
-      .padStart(2, '0')}`;
-  }
-  return d.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' });
-}
-
-function formatTime(iso: string): string {
-  const d = new Date(iso);
-  return `${d.getHours().toString().padStart(2, '0')}:${d
-    .getMinutes()
-    .toString()
-    .padStart(2, '0')}`;
 }
 
 function toChatMessage(m: Message, myUserId: string): ChatMessage {
@@ -154,10 +145,6 @@ export function useChats(): ChatState {
           }
         }
       } catch (e: unknown) {
-        console.log(
-          '[useChats] load error:',
-          errorMessage(e, 'Не удалось загрузить чаты'),
-        );
         setError(errorMessage(e, 'Не удалось загрузить чаты'));
         setChats([]);
         setRooms([]);
@@ -203,10 +190,20 @@ export function useChats(): ChatState {
         highlightTimers.current.set(m.roomId, timer);
       };
 
+      const handleDeleted = (payload: RoomDeletedPayload) => {
+        // Чат удалён (собеседником или нами) — убираем его из списка сразу,
+        // не дожидаясь перезагрузки /rooms.
+        joinedRooms.current.delete(payload.roomId);
+        setRooms((prev) => prev.filter((r) => r.id !== payload.roomId));
+        setChats((prev) => prev.filter((c) => c.id !== payload.roomId));
+      };
+
       socket.on(WsEvents.MessageNew, handler);
+      socket.on(WsEvents.RoomDeleted, handleDeleted);
 
       detach = () => {
         socket.off(WsEvents.MessageNew, handler);
+        socket.off(WsEvents.RoomDeleted, handleDeleted);
         detach = null;
       };
     };
@@ -235,20 +232,218 @@ export function useChats(): ChatState {
 
 // --- Открытый чат: история + сокет ---
 
-export function useChatMessages(chatId: string) {
+interface PendingEntry {
+  text: string;
+  /** Уже ушло в сокет — не повторяем при реконнекте, чтобы не задвоить. */
+  emitted: boolean;
+}
+
+let tempCounter = 0;
+
+export function useChatMessages(chatId: string): ChatMessagesState {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [chat, setChat] = useState<Room | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [hasMore, setHasMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [deleted, setDeleted] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
+
   const socketRef = useRef<ReturnType<typeof getSocket>>(null);
+  const messagesRef = useRef<ChatMessage[]>([]);
+  const myIdRef = useRef('');
+  const myNameRef = useRef('');
+  const pendingRef = useRef<Map<string, PendingEntry>>(new Map());
+  const oldestRef = useRef<string | null>(null);
+  const hasMoreRef = useRef(false);
+  const loadingOlderRef = useRef(false);
+
+  const reload = useCallback(() => setReloadKey((k) => k + 1), []);
+
+  /**
+   * Обновляет список сообщений и его зеркало. Обработчикам сокета нужен
+   * актуальный список, а из замыкания `messages` может быть устаревшим.
+   */
+  const applyMessages = useCallback(
+    (updater: (prev: ChatMessage[]) => ChatMessage[]) => {
+      setMessages((prev) => {
+        const next = updater(prev);
+        messagesRef.current = next;
+        return next;
+      });
+    },
+    [],
+  );
+
+  /** Досылает неотправленное, когда сокет подключён. */
+  const flushPending = useCallback(() => {
+    const socket = socketRef.current;
+    if (!socket || !socket.connected) return;
+    for (const entry of pendingRef.current.values()) {
+      if (entry.emitted) continue;
+      const payload: SendMessagePayload = { roomId: chatId, text: entry.text };
+      socket.emit(WsEvents.MessageSend, payload);
+      entry.emitted = true;
+    }
+  }, [chatId]);
+
+  const sendMessage = useCallback(
+    (text: string) => {
+      const trimmed = text.trim();
+      if (!trimmed) return;
+      tempCounter += 1;
+      const tempId = `tmp-${Date.now()}-${tempCounter}`;
+      const optimistic: ChatMessage = {
+        id: tempId,
+        text: trimmed,
+        time: formatTime(new Date().toISOString()),
+        outgoing: true,
+        authorUsername: myNameRef.current,
+        pending: true,
+      };
+      pendingRef.current.set(tempId, { text: trimmed, emitted: false });
+      applyMessages((prev) => [...prev, optimistic]);
+      flushPending();
+    },
+    [applyMessages, flushPending],
+  );
+
+  /** Повторить отправку «зависшего» сообщения. */
+  const retryMessage = useCallback(
+    (id: string) => {
+      const msg = messagesRef.current.find((m) => m.id === id);
+      if (!msg) return;
+      pendingRef.current.set(id, { text: msg.text, emitted: false });
+      applyMessages((prev) =>
+        prev.map((m) =>
+          m.id === id ? { ...m, pending: true, failed: false } : m,
+        ),
+      );
+      flushPending();
+    },
+    [applyMessages, flushPending],
+  );
+
+  /** Удалить сообщение (мягко, на сервере — только своё). */
+  const deleteMessage = useCallback(
+    async (id: string) => {
+      const backup = messagesRef.current;
+      applyMessages((prev) => prev.filter((m) => m.id !== id));
+      try {
+        await apiRequest<void>(`/rooms/${chatId}/messages/${id}`, {
+          method: 'DELETE',
+        });
+      } catch (e: unknown) {
+        applyMessages(() => backup);
+        setError(errorMessage(e, 'Не удалось удалить сообщение'));
+      }
+    },
+    [applyMessages, chatId],
+  );
+
+  /** Подгрузить более старые сообщения (курсор `before`). */
+  const loadOlder = useCallback(async () => {
+    if (loadingOlderRef.current || !hasMoreRef.current) return;
+    const before = oldestRef.current;
+    if (!before) return;
+    loadingOlderRef.current = true;
+    setLoadingOlder(true);
+    try {
+      const token = await getToken();
+      const page = await apiRequest<MessagePage>(
+        `/rooms/${chatId}/messages?limit=${Limits.historyDefaultLimit}&before=${encodeURIComponent(before)}`,
+        { token },
+      );
+      const older = page.messages.map((m) =>
+        toChatMessage(m, myIdRef.current),
+      );
+      applyMessages((prev) => prependMessages(older, prev));
+      hasMoreRef.current = page.hasMore;
+      setHasMore(page.hasMore);
+      if (page.messages.length > 0) {
+        oldestRef.current = page.messages[0].createdAt;
+      }
+    } catch (e: unknown) {
+      setError(errorMessage(e, 'Не удалось загрузить историю'));
+    } finally {
+      loadingOlderRef.current = false;
+      setLoadingOlder(false);
+    }
+  }, [applyMessages, chatId]);
 
   useEffect(() => {
     let mounted = true;
 
     setActiveChat(chatId);
+    setDeleted(false);
+    setError(null);
+    hasMoreRef.current = false;
+    setHasMore(false);
+    oldestRef.current = null;
+    pendingRef.current.clear();
 
-    let handleNew: ((m: Message) => void) | null = null;
-    let handleError: ((err: WsError) => void) | null = null;
+    let detachSocket: (() => void) | null = null;
+    let unsubscribe: (() => void) | null = null;
+
+    const attach = (socket: NonNullable<ReturnType<typeof getSocket>>) => {
+      socketRef.current = socket;
+      socket.emit(WsEvents.RoomJoin, chatId);
+
+      const handleNew = (m: Message) => {
+        if (!mounted || m.roomId !== chatId) return;
+        const mapped = toChatMessage(m, myIdRef.current);
+        if (mapped.outgoing) {
+          // Подтверждение нашего оптимистичного сообщения — заменяем по тексту.
+          const idx = messagesRef.current.findIndex(
+            (x) => x.pending && x.text === m.text,
+          );
+          if (idx >= 0) {
+            pendingRef.current.delete(messagesRef.current[idx].id);
+            applyMessages((prev) =>
+              prev.map((x, i) => (i === idx ? mapped : x)),
+            );
+            return;
+          }
+        }
+        if (messagesRef.current.some((x) => x.id === m.id)) return;
+        applyMessages((prev) => [...prev, mapped]);
+      };
+
+      const handleError = (err: WsError) => {
+        if (!mounted) return;
+        setError(err.message);
+        // Помечаем самое раннее неподтверждённое — вероятнее всего, это про него.
+        const idx = messagesRef.current.findIndex((x) => x.pending);
+        if (idx >= 0) {
+          pendingRef.current.delete(messagesRef.current[idx].id);
+          applyMessages((prev) =>
+            prev.map((x, i) =>
+              i === idx ? { ...x, pending: false, failed: true } : x,
+            ),
+          );
+        }
+      };
+
+      const handleDeleted = (payload: RoomDeletedPayload) => {
+        if (!mounted || payload.roomId !== chatId) return;
+        setDeleted(true);
+      };
+
+      socket.on(WsEvents.MessageNew, handleNew);
+      socket.on(WsEvents.Error, handleError);
+      socket.on(WsEvents.RoomDeleted, handleDeleted);
+
+      // Досылаем то, что не успело уйти, и повторяем после реконнекта.
+      flushPending();
+
+      detachSocket = () => {
+        socket.off(WsEvents.MessageNew, handleNew);
+        socket.off(WsEvents.Error, handleError);
+        socket.off(WsEvents.RoomDeleted, handleDeleted);
+        detachSocket = null;
+      };
+    };
 
     (async () => {
       setLoading(true);
@@ -257,37 +452,42 @@ export function useChatMessages(chatId: string) {
         const token = await getToken();
         if (!token) throw new Error('Нужно войти');
 
-        const me = await getUser<{ id: string }>();
-        const myId = me?.id ?? '';
+        const me = await getUser<{ id: string; username: string }>();
+        myIdRef.current = me?.id ?? '';
+        myNameRef.current = me?.username ?? '';
 
         const room = await apiRequest<Room>(`/rooms/${chatId}`, { token });
         if (!mounted) return;
         setChat(room);
 
         const page = await apiRequest<MessagePage>(
-          `/rooms/${chatId}/messages?limit=50`,
+          `/rooms/${chatId}/messages?limit=${Limits.historyDefaultLimit}`,
           { token },
         );
         if (!mounted) return;
-        setMessages(page.messages.map((m) => toChatMessage(m, myId)));
+        applyMessages(() =>
+          page.messages.map((m) => toChatMessage(m, myIdRef.current)),
+        );
+        hasMoreRef.current = page.hasMore;
+        setHasMore(page.hasMore);
+        oldestRef.current = page.messages[0]?.createdAt ?? null;
+
+        // Подписка на (пере)подключение сокета: при реконнекте заново входим
+        // в комнату и досылаем неотправленное. `onSocketReady` срабатывает и
+        // на первый `connect`, поэтому свежий сокет тут же и подхватится.
+        unsubscribe = onSocketReady(() => {
+          const s = getSocket();
+          if (!s || !mounted) return;
+          if (!detachSocket) {
+            attach(s);
+            return;
+          }
+          s.emit(WsEvents.RoomJoin, chatId);
+          flushPending();
+        });
 
         const socket = getSocket();
-        if (!socket) throw new Error('Сокет не подключён');
-        socketRef.current = socket;
-        socket.emit(WsEvents.RoomJoin, chatId);
-
-        handleNew = (m: Message) => {
-          if (!mounted || m.roomId !== chatId) return;
-          setMessages((prev) => [...prev, toChatMessage(m, myId)]);
-        };
-
-        handleError = (err: WsError) => {
-          if (!mounted) return;
-          setError(err.message);
-        };
-
-        socket.on(WsEvents.MessageNew, handleNew);
-        socket.on(WsEvents.Error, handleError);
+        if (socket) attach(socket);
       } catch (e: unknown) {
         if (mounted) setError(errorMessage(e, 'Не удалось открыть чат'));
       } finally {
@@ -298,24 +498,23 @@ export function useChatMessages(chatId: string) {
     return () => {
       mounted = false;
       setActiveChat(null);
-
-      const socket = socketRef.current;
-      if (socket) {
-        if (handleNew) socket.off(WsEvents.MessageNew, handleNew);
-        if (handleError) socket.off(WsEvents.Error, handleError);
-      }
+      unsubscribe?.();
+      detachSocket?.();
     };
-  }, [chatId]);
+  }, [chatId, reloadKey, applyMessages, flushPending]);
 
-  const sendMessage = (text: string) => {
-    const socket = socketRef.current;
-    if (!socket) {
-      console.warn('[chat] socket not connected');
-      return;
-    }
-    const payload: SendMessagePayload = { roomId: chatId, text };
-    socket.emit(WsEvents.MessageSend, payload);
+  return {
+    messages,
+    chat,
+    loading,
+    loadingOlder,
+    hasMore,
+    error,
+    deleted,
+    sendMessage,
+    retryMessage,
+    loadOlder,
+    deleteMessage,
+    reload,
   };
-
-  return { messages, chat, loading, error, sendMessage };
 }

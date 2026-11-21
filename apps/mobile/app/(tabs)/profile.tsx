@@ -16,10 +16,13 @@ import {
   AVATAR_THEMES,
   AvatarTheme,
 } from '../../hooks/useProfile';
-import { colors } from '../../theme/colors';
+import type { ThemeColors } from '../../theme/colors';
+import { useStyles, useThemeColors } from '../../theme/theme';
 import { router } from 'expo-router';
 
 export default function ProfileScreen() {
+  const colors = useThemeColors();
+  const styles = useStyles(stylesFor);
   const { data, loading } = useProfile();
   const [theme, setTheme] = useState<AvatarTheme>('amethyst');
 
@@ -87,7 +90,7 @@ export default function ProfileScreen() {
           icon="settings-outline"
           title="Настройки"
           subtitle="Уведомления, приватность"
-          onPress={() => router.push('/chat/settings')}
+          onPress={() => router.push('/settings')}
         />
       </ScrollView>
     </SafeAreaView>
@@ -105,6 +108,9 @@ function ThemeDot({
   active: boolean;
   onPress: () => void;
 }) {
+  const colors = useThemeColors();
+  const styles = useStyles(stylesFor);
+
   return (
     <Pressable onPress={onPress} style={styles.themeWrap}>
       <View
@@ -134,6 +140,9 @@ function MenuItem({
   subtitle: string;
   onPress?: () => void;
 }) {
+  const colors = useThemeColors();
+  const styles = useStyles(stylesFor);
+
   return (
     <Pressable style={styles.menuRow} onPress={onPress}>
       <View style={styles.menuIcon}>
@@ -148,7 +157,7 @@ function MenuItem({
   );
 }
 
-const styles = StyleSheet.create({
+const stylesFor = (colors: ThemeColors) => StyleSheet.create({
   safe: { flex: 1, backgroundColor: colors.bgWhite },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   emptyText: { fontSize: 14, color: colors.textMuted },

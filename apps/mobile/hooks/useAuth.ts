@@ -1,9 +1,16 @@
 import { useState } from 'react';
 import { router } from 'expo-router';
 import { apiRequest } from '../lib/api';
-import { saveToken, saveUser, removeToken } from '../lib/auth-storage';
+import {
+  saveToken,
+  saveUser,
+  removeToken,
+  getUser,
+} from '../lib/auth-storage';
 import { errorMessage } from '../lib/error-message';
 import { emitAuthChanged } from '../lib/auth-events';
+import { unregisterForPush } from '../lib/push';
+import { clearContactsCache } from './useContactImport';
 import type { LoginResponse, AuthUser } from '@messenger/shared';
 
 export function useAuth() {
@@ -48,6 +55,11 @@ export function useAuth() {
   };
 
   const logout = async () => {
+    // Снимаем push-токен до удаления токена авторизации: иначе новый
+    // владелец телефона получит чужие уведомления.
+    const me = await getUser<AuthUser>();
+    await unregisterForPush();
+    await clearContactsCache(me?.id ?? null);
     await removeToken();
     emitAuthChanged();
     router.replace('/auth/login');

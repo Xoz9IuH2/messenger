@@ -19,10 +19,19 @@ const DEV_API_URL =
     ? 'http://localhost:3000'
     : `http://${DEV_HOST}:3000`;
 
-// TODO: заменить на реальный домен перед релизом
-const PROD_API_URL = 'https://api.example.com';
+// Прод-адрес по умолчанию. Можно переопределить переменной окружения
+// EXPO_PUBLIC_API_URL (например, при сборке под свой домен) — код менять не нужно.
+const PROD_API_URL =
+  process.env.EXPO_PUBLIC_API_URL ?? 'http://185.65.200.135:8080';
 
-export const API_URL = __DEV__ ? DEV_API_URL : PROD_API_URL;
+// В dev тоже можно указать свой адрес через EXPO_PUBLIC_API_URL, иначе берём хост Expo.
+const ENV_API_URL = process.env.EXPO_PUBLIC_API_URL;
+
+export const API_URL = ENV_API_URL ?? (__DEV__ ? DEV_API_URL : PROD_API_URL);
 
 // http -> ws, https -> wss
 export const WS_URL = API_URL.replace(/^http/, 'ws');
+
+// Ссылка для приглашений (необязательно). Задаётся при сборке:
+// EXPO_PUBLIC_INVITE_URL=https://... Если не задана — приглашение без ссылки.
+export const INVITE_URL = process.env.EXPO_PUBLIC_INVITE_URL ?? '';

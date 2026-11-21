@@ -1,7 +1,8 @@
 import { FormEvent, useEffect, useRef, useState } from 'react';
-import { RoomType, type Room } from '@messenger/shared';
+import { Limits, RoomType, type Room } from '@messenger/shared';
 import { useAuth } from '../../lib/auth-context';
-import { useChatMessages } from '../../hooks/useChats';
+import { useChatMessages, type UiMessage } from '../../hooks/useChats';
+import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { formatTime, toInitials } from '../../lib/format';
 
 interface Props {
@@ -14,14 +15,53 @@ function roomLabel(room: Room): string {
   return room.peer?.username ?? 'Личка';
 }
 
+const TOP_THRESHOLD = 48;
+
 export function MobileChatRoom({ room, onBack }: Props) {
   const { user } = useAuth();
-  const { messages, loading, error, send } = useChatMessages(room.id);
+  const {
+    messages,
+    loading,
+    loadingOlder,
+    hasMore,
+    error,
+    send,
+    retry,
+    loadOlder,
+    remove,
+    reload,
+  } = useChatMessages(room.id);
   const [text, setText] = useState('');
+  const [pendingDelete, setPendingDelete] = useState<UiMessage | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [atBottom, setAtBottom] = useState(true);
+  const [unread, setUnread] = useState(0);
   const listRef = useRef<HTMLDivElement | null>(null);
+  const firstIdRef = useRef<string | null>(null);
+  const prevHeightRef = useRef(0);
+  const prevCountRef = useRef(0);
+  const atBottomRef = useRef(true);
 
   useEffect(() => {
-    listRef.current?.scrollTo({ top: listRef.current.scrollHeight });
+    const el = listRef.current;
+    if (!el) return;
+    const count = messages.length;
+    const firstId = messages[0]?.id ?? null;
+    const prevFirst = firstIdRef.current;
+    const grew = count - prevCountRef.current;
+    firstIdRef.current = firstId;
+    prevCountRef.current = count;
+    const prepended = prevFirst !== null && prevFirst !== firstId;
+    if (prepended) {
+      el.scrollTop += el.scrollHeight - prevHeightRef.current;
+      return;
+    }
+    if (grew <= 0) return;
+    if (atBottomRef.current) {
+      el.scrollTo({ top: el.scrollHeight });
+    } else {
+      setUnread((u) => u + grew);
+    }
   }, [messages]);
 
   function submit(event: FormEvent) {
@@ -30,9 +70,47 @@ export function MobileChatRoom({ room, onBack }: Props) {
     if (!payload) return;
     send(payload);
     setText('');
+    scrollToBottom();
+  }
+
+  function scrollToBottom() {
+    atBottomRef.current = true;
+    setAtBottom(true);
+    setUnread(0);
+    const el = listRef.current;
+    if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+  }
+
+  function handleScroll() {
+    const el = listRef.current;
+    if (!el) return;
+    const distanceFromBottom =
+      el.scrollHeight - el.clientHeight - el.scrollTop;
+    const bottom = distanceFromBottom < TOP_THRESHOLD;
+    if (bottom !== atBottomRef.current) {
+      atBottomRef.current = bottom;
+      setAtBottom(bottom);
+    }
+    if (bottom) setUnread(0);
+    if (el.scrollTop < TOP_THRESHOLD && hasMore && !loadingOlder) {
+      prevHeightRef.current = el.scrollHeight;
+      void loadOlder();
+    }
+  }
+
+  async function confirmDelete() {
+    if (!pendingDelete) return;
+    setDeleting(true);
+    try {
+      await remove(pendingDelete.id);
+      setPendingDelete(null);
+    } finally {
+      setDeleting(false);
+    }
   }
 
   const label = roomLabel(room);
+  const trimmed = text.trim();
 
   return (
     <div className="mobile-app">
@@ -53,43 +131,117 @@ export function MobileChatRoom({ room, onBack }: Props) {
               {room.type === RoomType.Private ? 'личный чат' : 'общий чат'}
             </div>
           </div>
-          <button
-            type="button"
-            className="mobile-back"
-            aria-label="Позвонить"
-          >
-            <i className="fas fa-phone-alt" style={{ color: 'var(--primary)' }} />
-          </button>
         </div>
 
-        <div className="mobile-messages" ref={listRef}>
-          {error ? <div className="banner error">{error}</div> : null}
+        <div
+          className="mobile-messages"
+          ref={listRef}
+          onScroll={handleScroll}
+        >
+          {error ? (
+            <div className="banner error">
+              <span>{error}</span>
+              <button
+                type="button"
+                className="banner-retry"
+                onClick={reload}
+              >
+                Повторить
+              </button>
+            </div>
+          ) : null}
           {loading ? (
             <div className="empty">Загрузка истории…</div>
           ) : messages.length === 0 ? (
             <div className="empty">Пока нет сообщений. Напиши первым.</div>
           ) : (
-            messages.map((m) => {
-              const mine = m.authorId === user.id;
-              return (
-                <div
-                  key={m.id}
-                  className={`mobile-message ${mine ? 'sent' : 'received'}`}
+            <>
+              {hasMore ? (
+                <button
+                  type="button"
+                  className="load-older"
+                  onClick={() => {
+                    const el = listRef.current;
+                    if (el) prevHeightRef.current = el.scrollHeight;
+                    void loadOlder();
+                  }}
+                  disabled={loadingOlder}
                 >
-                  {!mine ? (
-                    <div className="mobile-message-author">
-                      @{m.authorUsername}
-                    </div>
-                  ) : null}
-                  <div>{m.text}</div>
-                  <span className="mobile-msg-time">
-                    {formatTime(m.createdAt)}
-                  </span>
-                </div>
-              );
-            })
+                  {loadingOlder ? 'Загрузка…' : 'Загрузить историю'}
+                </button>
+              ) : null}
+
+              {messages.map((m) => {
+                const mine = m.authorId === user.id;
+                return (
+                  <div
+                    key={m.id}
+                    className={`mobile-message ${mine ? 'sent' : 'received'} ${
+                      m.failed ? 'failed' : ''
+                    }`}
+                    onContextMenu={
+                      mine && !m.pending && !m.failed
+                        ? (e) => {
+                            e.preventDefault();
+                            setPendingDelete(m);
+                          }
+                        : undefined
+                    }
+                  >
+                    {!mine ? (
+                      <div className="mobile-message-author">
+                        @{m.authorUsername}
+                      </div>
+                    ) : null}
+                    <div>{m.text}</div>
+                    <span className="mobile-msg-time">
+                      {m.pending ? (
+                        <i className="fas fa-clock" title="Отправляется" />
+                      ) : m.failed ? (
+                        <button
+                          type="button"
+                          className="msg-retry"
+                          onClick={() => retry(m.id)}
+                        >
+                          <i className="fas fa-exclamation-circle" /> Повторить
+                        </button>
+                      ) : (
+                        formatTime(m.createdAt)
+                      )}
+                    </span>
+                    {mine && !m.pending && !m.failed ? (
+                      <button
+                        type="button"
+                        className="msg-delete"
+                        title="Удалить сообщение"
+                        aria-label="Удалить сообщение"
+                        onClick={() => setPendingDelete(m)}
+                      >
+                        <i className="fas fa-trash" />
+                      </button>
+                    ) : null}
+                  </div>
+                );
+              })}
+            </>
           )}
         </div>
+
+        {!atBottom ? (
+          <button
+            type="button"
+            className="chat-scroll-down mobile"
+            onClick={scrollToBottom}
+            aria-label="К последним сообщениям"
+          >
+            <i className="fas fa-chevron-down" />
+            {unread > 0 ? (
+              <span className="chat-scroll-badge">
+                {unread > 99 ? '99+' : unread}
+              </span>
+            ) : null}
+          </button>
+        ) : null}
 
         <form className="mobile-composer" onSubmit={submit}>
           <input
@@ -97,17 +249,32 @@ export function MobileChatRoom({ room, onBack }: Props) {
             onChange={(e) => setText(e.target.value)}
             placeholder="Сообщение..."
             aria-label="Сообщение"
+            maxLength={Limits.messageMax}
           />
           <button
             type="submit"
             className="mobile-send"
-            disabled={!text.trim()}
+            disabled={!trimmed}
             aria-label="Отправить"
           >
             <i className="fas fa-paper-plane" />
           </button>
         </form>
       </div>
+
+      <ConfirmDialog
+        open={!!pendingDelete}
+        title="Удалить сообщение?"
+        message="Сообщение будет удалено у всех участников чата."
+        confirmLabel="Удалить"
+        cancelLabel="Отмена"
+        destructive
+        loading={deleting}
+        onConfirm={() => void confirmDelete()}
+        onCancel={() => {
+          if (!deleting) setPendingDelete(null);
+        }}
+      />
     </div>
   );
 }

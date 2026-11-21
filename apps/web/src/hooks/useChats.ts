@@ -1,6 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { Message, MessagePage, Room, WsError } from '@messenger/shared';
-import { WsEvents } from '@messenger/shared';
+import type {
+  Message,
+  MessagePage,
+  Room,
+  RoomDeletedPayload,
+  WsError,
+} from '@messenger/shared';
+import {
+  Limits,
+  WsEvents,
+  prependMessages,
+  sortRoomsByActivity,
+} from '@messenger/shared';
 import { apiRequest } from '../lib/api';
 import { getSocket, onSocketReady } from '../lib/socket';
 import { getUser as getStoredUser } from '../lib/session';
@@ -69,36 +80,41 @@ export function useChats(): ChatState {
       if (!socket) return;
 
       const handler = (msg: Message) => {
-        setRooms((prev) => {
-          const next = prev.map((room) =>
-            room.id === msg.roomId
-              ? {
-                  ...room,
-                  lastMessage: {
-                    id: msg.id,
-                    text: msg.text,
-                    createdAt: msg.createdAt,
-                    authorUsername: msg.authorUsername,
-                  },
-                }
-              : room,
-          );
-          return [...next].sort((a, b) => {
-            const aTime = a.lastMessage?.createdAt ?? a.createdAt;
-            const bTime = b.lastMessage?.createdAt ?? b.createdAt;
-            return new Date(bTime).getTime() - new Date(aTime).getTime();
-          });
-        });
+        setRooms((prev) =>
+          sortRoomsByActivity(
+            prev.map((room) =>
+              room.id === msg.roomId
+                ? {
+                    ...room,
+                    lastMessage: {
+                      id: msg.id,
+                      text: msg.text,
+                      createdAt: msg.createdAt,
+                      authorUsername: msg.authorUsername,
+                    },
+                  }
+                : room,
+            ),
+          ),
+        );
       };
 
       const onErr = (err: WsError) => setError(err.message);
 
+      const onDeleted = (payload: RoomDeletedPayload) => {
+        // Чат удалён — убираем из списка, а открытый закрываем.
+        setRooms((prev) => prev.filter((room) => room.id !== payload.roomId));
+        setActiveRoom((prev) => (prev?.id === payload.roomId ? null : prev));
+      };
+
       socket.on(WsEvents.MessageNew, handler);
       socket.on(WsEvents.Error, onErr);
+      socket.on(WsEvents.RoomDeleted, onDeleted);
 
       detach = () => {
         socket.off(WsEvents.MessageNew, handler);
         socket.off(WsEvents.Error, onErr);
+        socket.off(WsEvents.RoomDeleted, onDeleted);
         detach = null;
       };
     };
@@ -131,81 +147,176 @@ export function useChats(): ChatState {
 }
 
 export interface UseChatMessages {
-  messages: Message[];
+  messages: UiMessage[];
   loading: boolean;
+  loadingOlder: boolean;
+  hasMore: boolean;
   error: string | null;
   send: (text: string) => void;
+  retry: (id: string) => void;
+  loadOlder: () => Promise<void>;
+  remove: (id: string) => Promise<void>;
+  reload: () => void;
 }
 
+/** Сообщение в интерфейсе: к серверному Message добавляем статус отправки. */
+export type UiMessage = Message & {
+  /** Показано оптимистично, ждём подтверждения сервером. */
+  pending?: boolean;
+  /** Отправка не удалась — тап повторяет. */
+  failed?: boolean;
+};
+
+interface PendingEntry {
+  text: string;
+  /** Уже ушло в сокет — не повторяем при реконнекте, чтобы не задвоить. */
+  emitted: boolean;
+}
+
+let tempCounter = 0;
+
 export function useChatMessages(roomId: string | null): UseChatMessages {
-  const [messages, setMessages] = useState<Message[]>([]);
+  const [messages, setMessages] = useState<UiMessage[]>([]);
   const [loading, setLoading] = useState(false);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [hasMore, setHasMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
+
   const socketRef = useRef<ReturnType<typeof getSocket>>(null);
+  const messagesRef = useRef<UiMessage[]>([]);
+  const myIdRef = useRef('');
+  const myNameRef = useRef('');
+  const pendingRef = useRef<Map<string, PendingEntry>>(new Map());
+  const oldestRef = useRef<string | null>(null);
+  const hasMoreRef = useRef(false);
+  const loadingOlderRef = useRef(false);
+
+  const reload = useCallback(() => setReloadKey((k) => k + 1), []);
+
+  const applyMessages = useCallback(
+    (updater: (prev: UiMessage[]) => UiMessage[]) => {
+      setMessages((prev) => {
+        const next = updater(prev);
+        messagesRef.current = next;
+        return next;
+      });
+    },
+    [],
+  );
+
+  const flushPending = useCallback(() => {
+    const socket = socketRef.current;
+    if (!socket || !socket.connected || !roomId) return;
+    for (const entry of pendingRef.current.values()) {
+      if (entry.emitted) continue;
+      socket.emit(WsEvents.MessageSend, { roomId, text: entry.text });
+      entry.emitted = true;
+    }
+  }, [roomId]);
 
   useEffect(() => {
     if (!roomId) {
       setMessages([]);
+      messagesRef.current = [];
       setLoading(false);
       return;
     }
 
     let mounted = true;
+    let attached = false;
     let handleNew: ((m: Message) => void) | null = null;
+    let handleError: ((err: WsError) => void) | null = null;
     let detachSocket: (() => void) | null = null;
+
+    hasMoreRef.current = false;
+    setHasMore(false);
+    oldestRef.current = null;
+    pendingRef.current.clear();
+
+    const attach = () => {
+      const socket = getSocket();
+      if (!socket || attached) return false;
+      attached = true;
+
+      socketRef.current = socket;
+      socket.emit(WsEvents.RoomJoin, roomId);
+
+      handleNew = (m: Message) => {
+        if (!mounted || m.roomId !== roomId) return;
+        const outgoing = m.authorId === myIdRef.current;
+        if (outgoing) {
+          const idx = messagesRef.current.findIndex(
+            (x) => x.pending && x.text === m.text,
+          );
+          if (idx >= 0) {
+            pendingRef.current.delete(messagesRef.current[idx].id);
+            applyMessages((prev) => prev.map((x, i) => (i === idx ? m : x)));
+            return;
+          }
+        }
+        if (messagesRef.current.some((x) => x.id === m.id)) return;
+        applyMessages((prev) => [...prev.slice(-499), m]);
+      };
+
+      handleError = (err: WsError) => {
+        if (!mounted) return;
+        setError(err.message);
+        const idx = messagesRef.current.findIndex((x) => x.pending);
+        if (idx >= 0) {
+          pendingRef.current.delete(messagesRef.current[idx].id);
+          applyMessages((prev) =>
+            prev.map((x, i) =>
+              i === idx ? { ...x, pending: false, failed: true } : x,
+            ),
+          );
+        }
+      };
+
+      socket.on(WsEvents.MessageNew, handleNew);
+      socket.on(WsEvents.Error, handleError);
+
+      flushPending();
+
+      detachSocket = () => {
+        const s = socketRef.current;
+        if (s && handleNew) s.off(WsEvents.MessageNew, handleNew);
+        if (s && handleError) s.off(WsEvents.Error, handleError);
+        detachSocket = null;
+      };
+
+      return true;
+    };
+
+    // На каждый (ре)коннект: заходим в комнату и досылаем неотправленное.
+    const unsubReady = onSocketReady(() => {
+      if (!mounted) return;
+      const wasAttached = attach();
+      const socket = socketRef.current;
+      if (!wasAttached && socket) {
+        socket.emit(WsEvents.RoomJoin, roomId);
+        flushPending();
+      }
+    });
 
     (async () => {
       setLoading(true);
       setError(null);
       try {
-        getStoredUser();
+        const me = getStoredUser();
+        myIdRef.current = me?.id ?? '';
+        myNameRef.current = me?.username ?? '';
 
         const page = await apiRequest<MessagePage>(
-          `/rooms/${roomId}/messages`,
+          `/rooms/${roomId}/messages?limit=${Limits.historyDefaultLimit}`,
         );
         if (!mounted) return;
-        setMessages(page.messages);
+        applyMessages(() => page.messages);
+        hasMoreRef.current = page.hasMore;
+        setHasMore(page.hasMore);
+        oldestRef.current = page.messages[0]?.createdAt ?? null;
 
-        const attach = () => {
-          const socket = getSocket();
-          if (!socket) return false;
-
-          socketRef.current = socket;
-          socket.emit(WsEvents.RoomJoin, roomId);
-
-          handleNew = (m: Message) => {
-            if (!mounted || m.roomId !== roomId) return;
-            setMessages((prev) => [...prev.slice(-499), m]);
-          };
-
-          socket.on(WsEvents.MessageNew, handleNew);
-
-          detachSocket = () => {
-            const s = socketRef.current;
-            if (s && handleNew) {
-              s.off(WsEvents.MessageNew, handleNew);
-            }
-            detachSocket = null;
-          };
-
-          return true;
-        };
-
-        // Если сокет ещё не подключён — ждём через onSocketReady
-        if (!attach()) {
-          const unsub = onSocketReady(() => {
-            if (!mounted) return;
-            attach();
-          });
-          detachSocket = () => {
-            unsub();
-            const s = socketRef.current;
-            if (s && handleNew) {
-              s.off(WsEvents.MessageNew, handleNew);
-            }
-            detachSocket = null;
-          };
-        }
+        attach();
       } catch (err) {
         if (mounted)
           setError(
@@ -218,22 +329,104 @@ export function useChatMessages(roomId: string | null): UseChatMessages {
 
     return () => {
       mounted = false;
+      unsubReady();
       if (detachSocket) detachSocket();
     };
-  }, [roomId]);
+  }, [roomId, reloadKey, applyMessages, flushPending]);
 
   const send = useCallback(
     (text: string) => {
       if (!roomId) return;
-      const socket = socketRef.current;
-      if (!socket || !socket.connected) {
-        console.warn('[chat] socket not connected');
-        return;
-      }
-      socket.emit(WsEvents.MessageSend, { roomId, text });
+      const trimmed = text.trim();
+      if (!trimmed) return;
+      tempCounter += 1;
+      const tempId = `tmp-${Date.now()}-${tempCounter}`;
+      const optimistic: UiMessage = {
+        id: tempId,
+        roomId,
+        authorId: myIdRef.current,
+        authorUsername: myNameRef.current,
+        text: trimmed,
+        createdAt: new Date().toISOString(),
+        pending: true,
+      };
+      pendingRef.current.set(tempId, { text: trimmed, emitted: false });
+      applyMessages((prev) => [...prev, optimistic]);
+      flushPending();
     },
-    [roomId],
+    [applyMessages, flushPending, roomId],
   );
 
-  return { messages, loading, error, send };
+  const retry = useCallback(
+    (id: string) => {
+      const msg = messagesRef.current.find((m) => m.id === id);
+      if (!msg) return;
+      pendingRef.current.set(id, { text: msg.text, emitted: false });
+      applyMessages((prev) =>
+        prev.map((m) =>
+          m.id === id ? { ...m, pending: true, failed: false } : m,
+        ),
+      );
+      flushPending();
+    },
+    [applyMessages, flushPending],
+  );
+
+  const remove = useCallback(
+    async (id: string) => {
+      if (!roomId) return;
+      const backup = messagesRef.current;
+      applyMessages((prev) => prev.filter((m) => m.id !== id));
+      try {
+        await apiRequest<void>(`/rooms/${roomId}/messages/${id}`, {
+          method: 'DELETE',
+        });
+      } catch (err) {
+        applyMessages(() => backup);
+        setError(
+          err instanceof Error ? err.message : 'Не удалось удалить сообщение',
+        );
+      }
+    },
+    [applyMessages, roomId],
+  );
+
+  const loadOlder = useCallback(async () => {
+    if (!roomId || loadingOlderRef.current || !hasMoreRef.current) return;
+    const before = oldestRef.current;
+    if (!before) return;
+    loadingOlderRef.current = true;
+    setLoadingOlder(true);
+    try {
+      const page = await apiRequest<MessagePage>(
+        `/rooms/${roomId}/messages?limit=${Limits.historyDefaultLimit}&before=${encodeURIComponent(before)}`,
+      );
+      applyMessages((prev) => prependMessages(page.messages, prev));
+      hasMoreRef.current = page.hasMore;
+      setHasMore(page.hasMore);
+      if (page.messages.length > 0) {
+        oldestRef.current = page.messages[0].createdAt;
+      }
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Не удалось загрузить историю',
+      );
+    } finally {
+      loadingOlderRef.current = false;
+      setLoadingOlder(false);
+    }
+  }, [applyMessages, roomId]);
+
+  return {
+    messages,
+    loading,
+    loadingOlder,
+    hasMore,
+    error,
+    send,
+    retry,
+    loadOlder,
+    remove,
+    reload,
+  };
 }

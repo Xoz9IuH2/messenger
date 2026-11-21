@@ -3,10 +3,48 @@ import { getToken } from './auth-storage';
 
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
+/**
+ * Ошибка запроса с сохранённым HTTP-статусом (нужно, например, для 429).
+ * `status === 0` означает, что ответа не было: таймаут или нет сети.
+ */
+export class ApiRequestError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'ApiRequestError';
+    this.status = status;
+  }
+}
+
 interface RequestOptions {
   method?: Method;
   body?: unknown;
   token?: string | null;
+}
+
+/** Через сколько секунд считаем, что сервер не ответил. */
+const REQUEST_TIMEOUT_MS = 15_000;
+
+type UnauthorizedHandler = () => void;
+let unauthorizedHandler: UnauthorizedHandler | null = null;
+
+/**
+ * Колбэк на «токен протух»: запрос ушёл с токеном, а сервер ответил 401.
+ * Регистрируется в корневом layout и разлогинивает пользователя.
+ * `null` — снять обработчик.
+ */
+export function setUnauthorizedHandler(fn: UnauthorizedHandler | null): void {
+  unauthorizedHandler = fn;
+}
+
+function notifyUnauthorized(): void {
+  if (!unauthorizedHandler) return;
+  try {
+    unauthorizedHandler();
+  } catch {
+    // Обработчик не должен ронять запрос.
+  }
 }
 
 export async function apiRequest<T>(
@@ -23,11 +61,29 @@ export async function apiRequest<T>(
     headers.Authorization = `Bearer ${actualToken}`;
   }
 
-  const res = await fetch(`${API_URL}${path}`, {
-    method,
-    headers,
-    body: body ? JSON.stringify(body) : undefined,
-  });
+  // Без таймаута запрос может висеть бесконечно и экран останется в «Загрузка…».
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+
+  let res: Response;
+  try {
+    res = await fetch(`${API_URL}${path}`, {
+      method,
+      headers,
+      body: body ? JSON.stringify(body) : undefined,
+      signal: controller.signal,
+    });
+  } catch (e: unknown) {
+    if (controller.signal.aborted) {
+      throw new ApiRequestError(
+        'Сервер не отвечает. Проверьте соединение',
+        0,
+      );
+    }
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
 
   const text = await res.text();
   let data: unknown = null;
@@ -38,7 +94,12 @@ export async function apiRequest<T>(
   }
 
   if (!res.ok) {
-    throw new Error(extractErrorMessage(data, res.status));
+    // 401 с токеном = сессия протухла. Понимаем только если токен был, иначе
+    // это обычная ошибка ввода пароля на логине.
+    if (res.status === 401 && actualToken) {
+      notifyUnauthorized();
+    }
+    throw new ApiRequestError(extractErrorMessage(data, res.status), res.status);
   }
 
   return data as T;

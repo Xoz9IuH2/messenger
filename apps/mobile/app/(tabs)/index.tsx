@@ -6,6 +6,7 @@ import {
   FlatList,
   Pressable,
   ActivityIndicator,
+  RefreshControl,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -20,15 +21,19 @@ import { FilterChips } from '../../components/FilterChips';
 import { ChatListItem } from '../../components/ChatListItem';
 import { NewDirectChatModal } from '../../components/NewDirectChatModal';
 import { useChats } from '../../lib/chats-context';
-import { colors, shadows } from '../../theme/colors';
+import { shadows, type ThemeColors } from '../../theme/colors';
+import { useStyles, useThemeColors } from '../../theme/theme';
 import type { Room } from '@messenger/shared';
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
 export default function ChatsScreen() {
+  const colors = useThemeColors();
+  const styles = useStyles(stylesFor);
   const [filter, setFilter] = useState('Все');
   const [query, setQuery] = useState('');
   const [modalVisible, setModalVisible] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const { chats, loading, error, reload } = useChats();
 
   useFocusEffect(
@@ -36,6 +41,15 @@ export default function ChatsScreen() {
       reload(true);
     }, [reload]),
   );
+
+  const refresh = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      await reload(true);
+    } finally {
+      setRefreshing(false);
+    }
+  }, [reload]);
 
   const filtered = useMemo(() => {
     let list = chats;
@@ -104,6 +118,17 @@ export default function ChatsScreen() {
             color={colors.textMuted}
           />
           <Text style={styles.errorText}>{error}</Text>
+          <Pressable
+            onPress={() => void refresh()}
+            disabled={refreshing}
+            style={styles.retryBtn}
+          >
+            {refreshing ? (
+              <ActivityIndicator size="small" color={colors.primary} />
+            ) : (
+              <Text style={styles.retryText}>Повторить</Text>
+            )}
+          </Pressable>
         </View>
       ) : (
         <FlatList
@@ -122,6 +147,14 @@ export default function ChatsScreen() {
           contentContainerStyle={styles.list}
           ItemSeparatorComponent={() => <View style={styles.divider} />}
           showsVerticalScrollIndicator={false}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={() => void refresh()}
+              tintColor={colors.primary}
+              colors={[colors.primary]}
+            />
+          }
           ListEmptyComponent={
             <View style={styles.center}>
               <Text style={styles.emptyText}>Пока нет чатов</Text>
@@ -148,7 +181,7 @@ export default function ChatsScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const stylesFor = (colors: ThemeColors) => StyleSheet.create({
   safe: { flex: 1, backgroundColor: colors.bgWhite },
   header: {
     flexDirection: 'row',
@@ -177,6 +210,16 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   emptyText: { fontSize: 14, color: colors.textMuted },
+  retryBtn: {
+    marginTop: 4,
+    paddingHorizontal: 20,
+    paddingVertical: 10,
+    borderRadius: 10,
+    backgroundColor: colors.primaryBg,
+    minWidth: 120,
+    alignItems: 'center',
+  },
+  retryText: { fontSize: 14, fontWeight: '600', color: colors.primary },
   fab: {
     position: 'absolute',
     right: 20,

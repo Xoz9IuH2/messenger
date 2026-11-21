@@ -6,7 +6,8 @@ import {
   Pressable,
   ActivityIndicator,
 } from 'react-native';
-import { colors } from '../theme/colors';
+import type { ThemeColors } from '../theme/colors';
+import { useStyles } from '../theme/theme';
 
 interface Props {
   visible: boolean;
@@ -33,6 +34,8 @@ export function ConfirmModal({
   onConfirm,
   onCancel,
 }: Props) {
+  const styles = useStyles(stylesFor);
+
   return (
     <Modal
       visible={visible}
@@ -78,7 +81,7 @@ export function ConfirmModal({
   );
 }
 
-const styles = StyleSheet.create({
+const stylesFor = (colors: ThemeColors) => StyleSheet.create({
   backdrop: {
     flex: 1,
     backgroundColor: 'rgba(0,0,0,0.4)',

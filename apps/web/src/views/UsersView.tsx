@@ -4,6 +4,7 @@ import { useAuth } from '../lib/auth-context';
 import { useChats } from '../lib/chats-context';
 import { apiRequest } from '../lib/api';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import { useAccountContacts } from '../hooks/useAccountContacts';
 import { formatPreviewTime, stripAt, toInitials } from '../lib/format';
 
 type SearchState =
@@ -18,6 +19,10 @@ type SearchState =
 export function UsersView() {
   const { user } = useAuth();
   const { rooms, setActiveRoom, reload } = useChats();
+  const {
+    contacts: accountContacts,
+    supported: contactsSupported,
+  } = useAccountContacts();
   const [query, setQuery] = useState('');
   const [state, setState] = useState<SearchState>({ kind: 'idle' });
   const [creating, setCreating] = useState(false);
@@ -169,7 +174,46 @@ export function UsersView() {
           <div className="banner error">{createError}</div>
         ) : null}
 
-        {/* === Блок 2: Мои пользователи === */}
+        {/* === Блок 2: Из контактов (телефонная книга, сохранённая на сервере) === */}
+        {contactsSupported ? (
+          <>
+            <div className="section-title" style={{ marginTop: 32 }}>
+              ИЗ КОНТАКТОВ
+            </div>
+            {accountContacts.length === 0 ? (
+              <div className="empty">
+                Пока никого. Импортируйте телефонную книгу в мобильном
+                приложении — контакты появятся здесь.
+              </div>
+            ) : (
+              accountContacts.map((contact) => (
+                <div
+                  key={contact.id}
+                  className="list-row"
+                  onClick={() => void startChat(contact.username)}
+                  role="button"
+                  tabIndex={0}
+                >
+                  <div className="list-avatar">
+                    {toInitials(contact.username)}
+                  </div>
+                  <div className="list-info">
+                    <h4>
+                      <span className="name">@{contact.username}</span>
+                    </h4>
+                    <p>Нажмите, чтобы написать</p>
+                  </div>
+                  <i
+                    className="fas fa-comment-dots"
+                    style={{ color: 'var(--primary)', fontSize: 18 }}
+                  />
+                </div>
+              ))
+            )}
+          </>
+        ) : null}
+
+        {/* === Блок 3: Мои пользователи === */}
         <div className="section-title" style={{ marginTop: 32 }}>
           МОИ ПОЛЬЗОВАТЕЛИ
         </div>
@@ -181,11 +225,10 @@ export function UsersView() {
         ) : (
           myUsers.map((room) => {
             const username = room.peer?.username ?? '';
-            const isActive = false; // не подсвечиваем, это отдельная страница
             return (
               <div
                 key={room.id}
-                className={`list-row ${isActive ? 'active' : ''}`}
+                className="list-row"
                 onClick={() => setActiveRoom(room)}
                 role="button"
                 tabIndex={0}

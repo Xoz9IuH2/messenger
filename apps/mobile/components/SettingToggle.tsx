@@ -1,6 +1,7 @@
 import { StyleSheet, Switch, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { colors } from '../theme/colors';
+import type { ThemeColors } from '../theme/colors';
+import { useStyles, useThemeColors } from '../theme/theme';
 
 interface Props {
   icon: keyof typeof Ionicons.glyphMap;
@@ -11,6 +12,9 @@ interface Props {
 }
 
 export function SettingToggle({ icon, title, subtitle, value, onChange }: Props) {
+  const colors = useThemeColors();
+  const styles = useStyles(stylesFor);
+
   return (
     <View style={styles.row}>
       <View style={styles.iconWrap}>
@@ -31,7 +35,7 @@ export function SettingToggle({ icon, title, subtitle, value, onChange }: Props)
   );
 }
 
-const styles = StyleSheet.create({
+const stylesFor = (colors: ThemeColors) => StyleSheet.create({
   row: {
     flexDirection: 'row',
     alignItems: 'center',

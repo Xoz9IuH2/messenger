@@ -4,7 +4,8 @@ import Animated, {
   useSharedValue,
   withSpring,
 } from 'react-native-reanimated';
-import { colors } from '../theme/colors';
+import type { ThemeColors } from '../theme/colors';
+import { useStyles } from '../theme/theme';
 
 const FILTERS = ['Все', 'Личные', 'Группы'];
 
@@ -19,6 +20,7 @@ function Chip({
   active: boolean;
   onPress: () => void;
 }) {
+  const styles = useStyles(stylesFor);
   const scale = useSharedValue(1);
   const animStyle = useAnimatedStyle(() => ({
     transform: [{ scale: scale.value }],
@@ -43,6 +45,8 @@ export function FilterChips({
   active: string;
   onChange: (v: string) => void;
 }) {
+  const styles = useStyles(stylesFor);
+
   return (
     <View style={styles.row}>
       {FILTERS.map((f) => (
@@ -57,7 +61,7 @@ export function FilterChips({
   );
 }
 
-const styles = StyleSheet.create({
+const stylesFor = (colors: ThemeColors) => StyleSheet.create({
   row: { flexDirection: 'row', gap: 8, flexWrap: 'wrap' },
   chip: {
     paddingHorizontal: 14,

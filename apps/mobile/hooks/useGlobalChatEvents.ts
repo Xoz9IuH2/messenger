@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { AppState } from 'react-native';
 import { getSocket } from '../lib/socket';
 import { onSocketReady } from '../lib/socket';
 import { getUser } from '../lib/auth-storage';
@@ -30,6 +31,8 @@ export function useGlobalChatEvents() {
         if (myIdRef.current && m.authorId === myIdRef.current) return;
         // этот чат сейчас открыт — тихо (мы видим сообщение)
         if (getActiveChat() === m.roomId) return;
+        // приложение в фоне — звучит push, а не сокет. Иначе два звука.
+        if (AppState.currentState !== 'active') return;
         play();
       };
 

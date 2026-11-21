@@ -1,12 +1,16 @@
 import { View, TextInput, StyleSheet, TextInputProps } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { colors } from '../theme/colors';
+import type { ThemeColors } from '../theme/colors';
+import { useStyles, useThemeColors } from '../theme/theme';
 
 interface Props extends TextInputProps {
   icon: keyof typeof Ionicons.glyphMap;
 }
 
 export function AuthInput({ icon, style, ...rest }: Props) {
+  const colors = useThemeColors();
+  const styles = useStyles(stylesFor);
+
   return (
     <View style={styles.wrap}>
       <Ionicons name={icon} size={20} color={colors.textMuted} />
@@ -19,7 +23,7 @@ export function AuthInput({ icon, style, ...rest }: Props) {
   );
 }
 
-const styles = StyleSheet.create({
+const stylesFor = (colors: ThemeColors) => StyleSheet.create({
   wrap: {
     flexDirection: 'row',
     alignItems: 'center',

@@ -4,6 +4,7 @@ import { useAuth } from '../../lib/auth-context';
 import { useChats } from '../../lib/chats-context';
 import { apiRequest } from '../../lib/api';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
+import { useAccountContacts } from '../../hooks/useAccountContacts';
 import { formatPreviewTime, stripAt, toInitials } from '../../lib/format';
 
 type SearchState =
@@ -18,6 +19,10 @@ type SearchState =
 export function MobileUsersView() {
   const { user } = useAuth();
   const { rooms, setActiveRoom, reload } = useChats();
+  const {
+    contacts: accountContacts,
+    supported: contactsSupported,
+  } = useAccountContacts();
   const [query, setQuery] = useState('');
   const [state, setState] = useState<SearchState>({ kind: 'idle' });
   const [creating, setCreating] = useState(false);
@@ -166,6 +171,44 @@ export function MobileUsersView() {
         {creating ? <div className="empty">Создание чата…</div> : null}
         {createError ? (
           <div className="banner error">{createError}</div>
+        ) : null}
+
+        {contactsSupported ? (
+          <>
+            <div className="mobile-section-title">ИЗ КОНТАКТОВ</div>
+            {accountContacts.length === 0 ? (
+              <div className="empty">
+                Пока никого. Импортируйте телефонную книгу в мобильном
+                приложении — контакты появятся здесь.
+              </div>
+            ) : (
+              accountContacts.map((contact) => (
+                <div
+                  key={contact.id}
+                  className="mobile-row"
+                  onClick={() => void startChat(contact.username)}
+                  role="button"
+                  tabIndex={0}
+                >
+                  <div className="mobile-avatar">
+                    {toInitials(contact.username)}
+                  </div>
+                  <div className="mobile-row-body">
+                    <div className="mobile-row-title">
+                      <span className="name">@{contact.username}</span>
+                    </div>
+                    <div className="mobile-row-preview">
+                      Нажмите, чтобы написать
+                    </div>
+                  </div>
+                  <i
+                    className="fas fa-comment-dots"
+                    style={{ color: 'var(--primary)', fontSize: 18 }}
+                  />
+                </div>
+              ))
+            )}
+          </>
         ) : null}
 
         <div className="mobile-section-title">МОИ ПОЛЬЗОВАТЕЛИ</div>

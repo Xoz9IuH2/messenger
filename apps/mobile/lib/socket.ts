@@ -15,16 +15,16 @@ export function connectSocket(token: string): Socket {
   });
 
   socket.on('connect', () => {
-    console.log('[socket] connected', socket?.id);
+    if (__DEV__) console.log('[socket] connected', socket?.id);
     emitSocketReady();
   });
 
   socket.on('connect_error', (err) => {
-    console.log('[socket] error', err.message);
+    if (__DEV__) console.log('[socket] error', err.message);
   });
 
   socket.on('disconnect', () => {
-    console.log('[socket] disconnected');
+    if (__DEV__) console.log('[socket] disconnected');
   });
 
   return socket;

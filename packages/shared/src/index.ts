@@ -3,6 +3,13 @@
  * Единый источник правды для контрактов API и WebSocket-событий.
  */
 
+// Нормализация телефона, соль и версия протокола хэширования контактов.
+export * from './phone';
+
+// Общие чистые помощники для фронтенда (web + mobile).
+export * from './format';
+export * from './chat';
+
 // --- Пользователь ---
 export interface User {
   id: string;
@@ -98,12 +105,26 @@ export interface UserPreview {
   username: string;
 }
 
+// --- Контакты аккаунта (синхронизация между устройствами) ---
+
+/**
+ * Тело `POST /contacts`: id пользователей, найденных по телефонной книге на
+ * телефоне. Сервер сохраняет их за аккаунтом, чтобы те же контакты были видны
+ * в веб-версии и на других устройствах (`GET /contacts`).
+ */
+export interface ContactsSyncPayload {
+  userIds: string[];
+}
+
 // --- WebSocket-события (имена каналов) ---
 export const WsEvents = {
   MessageSend: 'message:send',
   MessageNew: 'message:new',
   RoomJoin: 'room:join',
   RoomLeave: 'room:leave',
+  RoomDeleted: 'room:deleted',
+  /** Онлайн/офлайн участника чата. Payload — ChatPresencePayload. */
+  Presence: 'presence:update',
   /** Сервер шлёт клиенту, если он попытался сделать что-то недозволенное. */
   Error: 'chat:error',
 } as const;
@@ -120,6 +141,36 @@ export interface WsError {
 export interface SendMessagePayload {
   roomId: string;
   text: string;
+}
+
+export interface RoomDeletedPayload {
+  roomId: string;
+}
+
+// --- Присутствие (presence) ---
+
+export const PresenceStatus = {
+  Online: 'online',
+  Offline: 'offline',
+} as const;
+
+export type PresenceStatus = (typeof PresenceStatus)[keyof typeof PresenceStatus];
+
+/**
+ * Присутствие пользователя в конкретном чате.
+ *
+ * Событие приходит по WsEvents.Presence (`presence:update`) только тем, кто
+ * сейчас сидит в сокет-комнате. `changedAt` — момент смены статуса:
+ * для online это время первого подключения, для offline — время последнего
+ * отключения после grace-периода.
+ */
+export interface ChatPresencePayload {
+  roomId: string;
+  userId: string;
+  username: string;
+  status: PresenceStatus;
+  /** ISO-строка. */
+  changedAt: string;
 }
 
 // --- Ошибки API ---
@@ -142,6 +193,10 @@ export const Limits = {
   /** Поиск людей: меньше двух символов искать бессмысленно. */
   searchMinQuery: 2,
   searchMaxResults: 20,
+  /** Импорт контактов: не больше 1000 хэшей за один запрос. */
+  contactsMaxHashes: 1000,
+  /** Синхронизация контактов аккаунта: не больше 1000 id за раз. */
+  contactsSyncMax: 1000,
 } as const;
 
 // --- Ответы API ---

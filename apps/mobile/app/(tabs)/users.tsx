@@ -8,7 +8,6 @@ import {
   ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
-  Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -16,17 +15,19 @@ import { router } from 'expo-router';
 import {
   Limits,
   RoomType,
+  type AuthUser,
   type Room,
   type UserPreview,
 } from '@messenger/shared';
 import { SearchBar } from '../../components/SearchBar';
 import { PrimaryButton } from '../../components/PrimaryButton';
-import { useAuth } from '../../hooks/useAuth';
+import { ConfirmModal } from '../../components/ConfirmModal';
 import { useChats } from '../../lib/chats-context';
 import { apiRequest } from '../../lib/api';
-import { getToken, getUser } from '../../lib/auth-storage';
+import { getUser } from '../../lib/auth-storage';
 import { toInitials, formatPreviewTime, stripAt } from '../../lib/format';
-import { colors } from '../../theme/colors';
+import type { ThemeColors } from '../../theme/colors';
+import { useStyles, useThemeColors } from '../../theme/theme';
 
 type SearchState =
   | { kind: 'idle' }
@@ -38,13 +39,29 @@ type SearchState =
   | { kind: 'error'; message: string };
 
 export default function UsersScreen() {
+  const colors = useThemeColors();
+  const styles = useStyles(stylesFor);
   const [query, setQuery] = useState('');
   const [state, setState] = useState<SearchState>({ kind: 'idle' });
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<Room | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
-  const { user } = useAuth();
   const { rooms, setActiveRoom, reload } = useChats();
+  const [myUsername, setMyUsername] = useState<string | null>(null);
+
+  useEffect(() => {
+    let mounted = true;
+    void (async () => {
+      const me = await getUser<AuthUser>();
+      if (mounted) setMyUsername(me?.username ?? null);
+    })();
+    return () => {
+      mounted = false;
+    };
+  }, []);
 
   const myUsers = rooms.filter(
     (r) => r.type === RoomType.Private && r.peer,
@@ -61,8 +78,7 @@ export default function UsersScreen() {
       setState({ kind: 'typing' });
       return;
     }
-    const myUsername = user?.username ?? '';
-    if (cleaned.toLowerCase() === myUsername.toLowerCase()) {
+    if (myUsername && cleaned.toLowerCase() === myUsername.toLowerCase()) {
       setState({ kind: 'self' });
       return;
     }
@@ -92,7 +108,7 @@ export default function UsersScreen() {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [cleaned, user?.username]);
+  }, [cleaned, myUsername]);
 
   const startChat = useCallback(
     async (username: string) => {
@@ -103,7 +119,7 @@ export default function UsersScreen() {
           method: 'POST',
           body: { username },
         });
-        await reload(room.id);
+        await reload(true, room.id);
         setActiveRoom(room);
         setQuery('');
         setState({ kind: 'idle' });
@@ -119,36 +135,35 @@ export default function UsersScreen() {
     [reload, setActiveRoom],
   );
 
-  const confirmDelete = useCallback(
-    (room: Room) => {
-      const username = room.peer?.username ?? 'пользователем';
-      Alert.alert(
-        'Удалить пользователя?',
-        `Переписка с @${username} будет удалена у обоих участников.`,
-        [
-          { text: 'Отмена', style: 'cancel' },
-          {
-            text: 'Удалить',
-            style: 'destructive',
-            onPress: async () => {
-              try {
-                await apiRequest<void>(`/rooms/${room.id}`, {
-                  method: 'DELETE',
-                });
-                await reload();
-              } catch (err) {
-                Alert.alert(
-                  'Ошибка',
-                  err instanceof Error ? err.message : 'Не удалось удалить',
-                );
-              }
-            },
-          },
-        ],
+  const openDelete = useCallback((room: Room) => {
+    setDeleteError(null);
+    setPendingDelete(room);
+  }, []);
+
+  const closeDelete = useCallback(() => {
+    if (deleting) return;
+    setPendingDelete(null);
+    setDeleteError(null);
+  }, [deleting]);
+
+  const confirmDelete = useCallback(async () => {
+    if (!pendingDelete) return;
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      await apiRequest<void>(`/rooms/${pendingDelete.id}`, {
+        method: 'DELETE',
+      });
+      setPendingDelete(null);
+      await reload();
+    } catch (err) {
+      setDeleteError(
+        err instanceof Error ? err.message : 'Не удалось удалить',
       );
-    },
-    [reload],
-  );
+    } finally {
+      setDeleting(false);
+    }
+  }, [pendingDelete, reload]);
 
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
@@ -256,7 +271,7 @@ export default function UsersScreen() {
                   </Pressable>
                   <Pressable
                     hitSlop={8}
-                    onPress={() => confirmDelete(room)}
+                    onPress={() => openDelete(room)}
                     style={styles.deleteBtn}
                   >
                     <Ionicons
@@ -271,11 +286,27 @@ export default function UsersScreen() {
           )}
         </ScrollView>
       </KeyboardAvoidingView>
+
+      <ConfirmModal
+        visible={pendingDelete !== null}
+        title="Удалить пользователя?"
+        message={
+          pendingDelete
+            ? `Переписка с @${pendingDelete.peer?.username ?? 'пользователем'} будет удалена у обоих участников.`
+            : undefined
+        }
+        confirmLabel="Удалить"
+        destructive
+        loading={deleting}
+        error={deleteError}
+        onConfirm={() => void confirmDelete()}
+        onCancel={closeDelete}
+      />
     </SafeAreaView>
   );
 }
 
-const styles = StyleSheet.create({
+const stylesFor = (colors: ThemeColors) => StyleSheet.create({
   safe: { flex: 1, backgroundColor: colors.bgWhite },
   header: {
     paddingHorizontal: 20,

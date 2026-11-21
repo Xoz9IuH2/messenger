@@ -16,6 +16,16 @@ export function ChatsListView() {
   const [pendingDelete, setPendingDelete] = useState<Room | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [retrying, setRetrying] = useState(false);
+
+  async function retry() {
+    setRetrying(true);
+    try {
+      await reload();
+    } finally {
+      setRetrying(false);
+    }
+  }
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -35,11 +45,8 @@ export function ChatsListView() {
       await apiRequest<void>(`/rooms/${pendingDelete.id}`, {
         method: 'DELETE',
       });
-      const wasActive = activeRoom?.id === pendingDelete.id;
-      const next = await reload();
-      if (wasActive && next) {
-        // активный чат сменится через reload
-      }
+      // Активный чат сбросится/сменится через reload.
+      await reload();
       setPendingDelete(null);
     } catch (err) {
       setDeleteError(
@@ -66,7 +73,19 @@ export function ChatsListView() {
       </div>
 
       <div className="content-body">
-        {error ? <div className="banner error">{error}</div> : null}
+        {error ? (
+          <div className="banner error">
+            <span>{error}</span>
+            <button
+              type="button"
+              className="banner-retry"
+              onClick={() => void retry()}
+              disabled={retrying}
+            >
+              {retrying ? 'Повтор…' : 'Повторить'}
+            </button>
+          </div>
+        ) : null}
 
         {loading ? (
           <div className="empty">Загрузка…</div>

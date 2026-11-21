@@ -11,18 +11,40 @@ import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { SettingToggle } from '../components/SettingToggle';
 import { SettingLink } from '../components/SettingLink';
-import { colors } from '../theme/colors';
+import { ConfirmModal } from '../components/ConfirmModal';
+import type { ThemeColors } from '../theme/colors';
+import { useStyles, useTheme, type ThemeMode } from '../theme/theme';
 import { useAuth } from '../hooks/useAuth';
 
+const THEME_OPTIONS: {
+  mode: ThemeMode;
+  label: string;
+  icon: keyof typeof Ionicons.glyphMap;
+}[] = [
+  { mode: 'system', label: 'Системная', icon: 'phone-portrait-outline' },
+  { mode: 'light', label: 'Светлая', icon: 'sunny-outline' },
+  { mode: 'dark', label: 'Тёмная', icon: 'moon-outline' },
+];
+
 export default function SettingsScreen() {
+  const { colors, mode, setMode } = useTheme();
+  const styles = useStyles(stylesFor);
   const [push, setPush] = useState(true);
   const [preview, setPreview] = useState(true);
   const [readReceipts, setReadReceipts] = useState(false);
+  const [showLogout, setShowLogout] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
   const { logout } = useAuth();
 
   const handleLogout = async () => {
-    await logout();
-    router.replace('/auth/login');
+    setLoggingOut(true);
+    try {
+      await logout();
+      setShowLogout(false);
+      router.replace('/auth/login');
+    } finally {
+      setLoggingOut(false);
+    }
   };
 
   return (
@@ -84,11 +106,47 @@ export default function SettingsScreen() {
 
         <Text style={styles.sectionTitle}>ПРИЛОЖЕНИЕ</Text>
         <View style={styles.group}>
-          <SettingLink
-            icon="color-palette-outline"
-            title="Оформление"
-            subtitle="Аметист · размер текста 16"
-          />
+          <View style={styles.themeBlock}>
+            <View style={styles.themeIconWrap}>
+              <Ionicons
+                name="color-palette-outline"
+                size={20}
+                color={colors.primary}
+              />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.themeTitle}>Оформление</Text>
+              <View style={styles.themeOptions}>
+                {THEME_OPTIONS.map((opt) => {
+                  const active = mode === opt.mode;
+                  return (
+                    <Pressable
+                      key={opt.mode}
+                      onPress={() => setMode(opt.mode)}
+                      style={[
+                        styles.themeOption,
+                        active && styles.themeOptionActive,
+                      ]}
+                    >
+                      <Ionicons
+                        name={opt.icon}
+                        size={14}
+                        color={active ? '#fff' : colors.textMuted}
+                      />
+                      <Text
+                        style={[
+                          styles.themeOptionText,
+                          active && styles.themeOptionTextActive,
+                        ]}
+                      >
+                        {opt.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+          </View>
           <SettingLink
             icon="language-outline"
             title="Язык"
@@ -106,16 +164,29 @@ export default function SettingsScreen() {
           />
         </View>
 
-        <Pressable style={styles.logout} onPress={handleLogout}>
+        <Pressable style={styles.logout} onPress={() => setShowLogout(true)}>
           <Ionicons name="log-out-outline" size={20} color={colors.danger} />
           <Text style={styles.logoutText}>Выйти из аккаунта</Text>
         </Pressable>
       </ScrollView>
+
+      <ConfirmModal
+        visible={showLogout}
+        title="Выйти из аккаунта?"
+        message="Push-уведомления будут отключены, кэш контактов очищен. Войти можно будет снова в любой момент."
+        confirmLabel="Выйти"
+        destructive
+        loading={loggingOut}
+        onConfirm={() => void handleLogout()}
+        onCancel={() => {
+          if (!loggingOut) setShowLogout(false);
+        }}
+      />
     </SafeAreaView>
   );
 }
 
-const styles = StyleSheet.create({
+const stylesFor = (colors: ThemeColors) => StyleSheet.create({
   safe: { flex: 1, backgroundColor: colors.bgWhite },
   header: {
     flexDirection: 'row',
@@ -149,4 +220,43 @@ const styles = StyleSheet.create({
     backgroundColor: colors.bgLight,
   },
   logoutText: { color: colors.danger, fontWeight: '600', fontSize: 15 },
+  themeBlock: {
+    flexDirection: 'row',
+    gap: 12,
+    paddingVertical: 14,
+    paddingHorizontal: 20,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.borderColor,
+  },
+  themeIconWrap: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: colors.primaryBg,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  themeTitle: { fontSize: 15, fontWeight: '600', color: colors.textPrimary },
+  themeOptions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginTop: 8,
+  },
+  themeOption: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 12,
+    backgroundColor: colors.primaryBg,
+  },
+  themeOptionActive: { backgroundColor: colors.primary },
+  themeOptionText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: colors.textSecondary,
+  },
+  themeOptionTextActive: { color: '#fff' },
 });
