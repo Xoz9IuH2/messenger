@@ -194,6 +194,92 @@ check(
   `чужой DELETE ${alienDelete.status}, после своего ${bobAfterOwnDelete.length}`,
 );
 
+// --- Восстановление доступа по email ---
+// Письмо в CI не уходит (нет MAIL_WEBHOOK_URL), поэтому полный сценарий
+// «токен из письма -> новый пароль» проверяется юнит-тестами. Здесь —
+// публичный контракт: одинаковый ответ на существующий и неизвестный email,
+// привязка почты под JWT, конфликт чужого адреса и отказ по мусорному токену.
+const mailUser = `mail_${RUN}`;
+const mailUserEmail = `${mailUser}@example.com`;
+const mailRegister = await api('POST', '/auth/register', {
+  username: mailUser,
+  password: PASSWORD,
+  email: mailUserEmail,
+});
+check(
+  'регистрация с необязательным email -> 201',
+  mailRegister.status === 201 && mailRegister.body?.username === mailUser,
+  `код ${mailRegister.status}`,
+);
+check(
+  'в профиле регистрации нет email/хеша пароля',
+  !('email' in (mailRegister.body ?? {})) && !('passwordHash' in (mailRegister.body ?? {})),
+  `поля: ${Object.keys(mailRegister.body ?? {}).join(',')}`,
+);
+const mailLogin = await api('POST', '/auth/login', { username: mailUser, password: PASSWORD });
+const mailToken = mailLogin.body?.accessToken;
+check(
+  'логин нового пользователя с email -> 201 и токен',
+  mailLogin.status === 201 && Boolean(mailToken),
+  `код ${mailLogin.status}`,
+);
+
+const setEmailNoAuth = await api('PATCH', '/users/me/email', { email: `${mailUser}@example.com` });
+check(
+  'PATCH /users/me/email без токена -> 401',
+  setEmailNoAuth.status === 401,
+  `код ${setEmailNoAuth.status}`,
+);
+
+const setEmailBad = await api('PATCH', '/users/me/email', { email: 'not-an-email' }, mailToken);
+check('PATCH /users/me/email с мусором -> 400', setEmailBad.status === 400, `код ${setEmailBad.status}`);
+
+const newEmail = `updated_${RUN}@example.com`;
+const setEmailOk = await api('PATCH', '/users/me/email', { email: newEmail }, mailToken);
+check(
+  'привязка своего email -> 204 без тела',
+  setEmailOk.status === 204 && !setEmailOk.body,
+  `код ${setEmailOk.status}, тело: ${JSON.stringify(setEmailOk.body)}`,
+);
+
+const setEmailTaken = await api('PATCH', '/users/me/email', { email: newEmail }, carol.token);
+check(
+  'чужой email привязать нельзя (409)',
+  setEmailTaken.status === 409,
+  `код ${setEmailTaken.status}, ${setEmailTaken.body?.message ?? ''}`,
+);
+
+const forgotKnown = await api('POST', '/auth/forgot-password', { email: newEmail });
+const forgotUnknown = await api('POST', '/auth/forgot-password', {
+  email: `nobody_${RUN}@example.com`,
+});
+check(
+  'forgot-password: существующий и неизвестный email отвечают одинаково (204)',
+  forgotKnown.status === 204 && forgotUnknown.status === 204,
+  `коды ${forgotKnown.status}/${forgotUnknown.status}`,
+);
+const forgotBad = await api('POST', '/auth/forgot-password', { email: 'not-an-email' });
+check('forgot-password: мусорный email -> 400', forgotBad.status === 400, `код ${forgotBad.status}`);
+
+const resetBadToken = await api('POST', '/auth/reset-password', {
+  token: 'this-token-was-never-issued',
+  password: 'new-secret-123',
+});
+check(
+  'reset-password: несуществующий токен -> 400',
+  resetBadToken.status === 400,
+  `код ${resetBadToken.status}`,
+);
+const resetShortPassword = await api('POST', '/auth/reset-password', {
+  token: 'this-token-was-never-issued',
+  password: 'x',
+});
+check(
+  'reset-password: короткий пароль -> 400',
+  resetShortPassword.status === 400,
+  `код ${resetShortPassword.status}`,
+);
+
 // --- Чаты: general есть у всех троих ---
 const aliceRooms = (await api('GET', '/rooms', undefined, alice.token)).body;
 const bobRooms = (await api('GET', '/rooms', undefined, bob.token)).body;

@@ -19,8 +19,13 @@ import {
 } from '@messenger/shared';
 import { Server, Socket } from 'socket.io';
 import { OnEvent } from '@nestjs/event-emitter';
+import {
+  SESSIONS_REVOKED_EVENT,
+  type SessionsRevokedEvent,
+} from '../../common/events.js';
 import { MessagesService } from '../messages/messages.service.js';
 import { ROOM_DELETED_EVENT, RoomsService, type RoomDeletedEvent } from '../rooms/rooms.service.js';
+import { UsersService } from '../users/users.service.js';
 import { PresenceService } from './presence.service.js';
 
 /**
@@ -42,6 +47,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     private readonly roomsService: RoomsService,
     private readonly messagesService: MessagesService,
     private readonly presence: PresenceService,
+    private readonly users: UsersService,
   ) {}
 
   @WebSocketServer()
@@ -59,8 +65,19 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         return next(new Error('unauthorized: нужен токен'));
       }
       try {
-        const payload = await this.jwt.verifyAsync<{ sub: string; username: string }>(token);
-        socket.data.user = { id: payload.sub, username: payload.username } satisfies AuthUser;
+        const payload = await this.jwt.verifyAsync<{
+          sub: string;
+          username: string;
+          tokenVersion?: number;
+        }>(token);
+        // Та же проверка, что в JwtAuthGuard: после сброса пароля старые
+        // сокет-токены не должны подключаться. Токены без поля (выданы до
+        // выкатки) считаем версией 0.
+        const user = await this.users.findById(payload.sub);
+        if (!user || (payload.tokenVersion ?? 0) !== user.tokenVersion) {
+          return next(new Error('unauthorized: сессия устарела, войдите заново'));
+        }
+        socket.data.user = { id: user.id, username: user.username } satisfies AuthUser;
         next();
       } catch {
         next(new Error('unauthorized: токен невалиден или истёк'));
@@ -74,6 +91,9 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       // Сюда не дойдём: middleware выше уже отсекает всё без токена.
       return;
     }
+    // Личная комната: по ней после сброса пароля закрываются все сокеты
+    // пользователя, включая те, что ещё не вошли ни в один чат.
+    await client.join(userRoom(user.id));
     this.logger.log(`Подключился ${user.username} (${client.id})`);
   }
 
@@ -179,6 +199,22 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     this.server.to(event.roomId).emit(WsEvents.RoomDeleted, payload);
     this.logger.log(`Комната удалена: ${event.roomId}`);
   }
+
+  /**
+   * Пароль сброшен: закрываем все сокеты пользователя. HTTP-запросы уже
+   * отсекаются по tokenVersion, а открытый сокет без этого продолжал бы
+   * получать сообщения. handleDisconnect сам снимет presence и разошлёт offline.
+   */
+  @OnEvent(SESSIONS_REVOKED_EVENT)
+  handleSessionsRevoked(event: SessionsRevokedEvent): void {
+    this.server?.in(userRoom(event.userId)).disconnectSockets(true);
+    this.logger.log(`Сессии отозваны, сокеты закрыты: ${event.userId}`);
+  }
+}
+
+/** Личная комната пользователя: нужна для принудительного отключения сокетов. */
+function userRoom(userId: string): string {
+  return `user:${userId}`;
 }
 
 function readToken(socket: Socket): string | null {

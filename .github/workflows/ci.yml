@@ -69,7 +69,7 @@ jobs:
       - name: 7. Юнит-тесты shared
         run: pnpm --filter @messenger/shared test
 
-      - name: 8. Шесть юнит-тестов push-токенов
+      - name: 8. Юнит-тесты push-токенов и восстановления пароля
         run: pnpm --filter @messenger/api test
 
       - name: 9. Миграции на чистой базе

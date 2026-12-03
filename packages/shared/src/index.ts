@@ -175,7 +175,27 @@ export const Limits = {
   searchMaxResults: 20,
   /** Импорт контактов: не больше 1000 хэшей за один запрос. */
   contactsMaxHashes: 1000,
+  /** Email: максимум по RFC — 64 символа локальной части + домен. */
+  emailMax: 254,
 } as const;
+
+// --- Восстановление доступа по email ---
+
+/** Тело запроса на отправку письма со ссылкой для сброса пароля. */
+export interface ForgotPasswordRequest {
+  email: string;
+}
+
+/** Тело запроса на смену пароля по токену из письма. */
+export interface ResetPasswordRequest {
+  token: string;
+  password: string;
+}
+
+/** Привязка/смена email текущего пользователя (только под JWT). */
+export interface SetEmailRequest {
+  email: string;
+}
 
 // --- Ответы API ---
 export interface LoginResponse {

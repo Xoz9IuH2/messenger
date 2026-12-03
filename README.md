@@ -13,6 +13,7 @@
 - **class-validator** — валидация тел и query
 - **@nestjs/throttler** — rate-limit чувствительных эндпоинтов
 - **Firebase Cloud Messaging HTTP v1** — push (опционально, без ключей API работает)
+- **HTTP-webhook для почты** — сброс пароля (опционально, без шлюза API работает)
 
 ## Структура
 
@@ -20,8 +21,8 @@
 apps/api
   src/
     modules/
-      auth/      регистрация и логин, JWT
-      users/     поиск людей, телефон (только хэш), импорт контактов
+      auth/      регистрация, логин, JWT, сброс пароля по email
+      users/     поиск людей, телефон (только хэш), email, импорт контактов
       rooms/     общая комната, лички, участники, удаление
       messages/  история и удаление сообщений
       chat/      Socket.IO-шлюз и presence
@@ -31,7 +32,7 @@ apps/api
     common/      JWT-guard и декоратор текущего пользователя
     config/      валидация обязательных env
   scripts/       smoke, ws-test, explain, typeorm-cli
-  test/          юнит-тесты push-токенов
+  test/          юнит-тесты push-токенов и восстановления пароля
 packages/shared  общие типы API и WebSocket для всех клиентов
 deploy/          VPS, nginx, бэкапы, healthcheck, инструкция по хостингу
 ```
@@ -71,6 +72,11 @@ curl http://localhost:3000/health
 | `FIREBASE_PROJECT_ID`   | нет         | push; без него отправка выключена                   |
 | `FIREBASE_CLIENT_EMAIL` | нет         | service account                                     |
 | `FIREBASE_PRIVATE_KEY`  | нет         | ключ можно писать одной строкой с `\n`              |
+| `MAIL_WEBHOOK_URL`      | нет         | HTTP-шлюз писем; без него письма не уходят          |
+| `MAIL_WEBHOOK_TOKEN`    | нет         | Bearer-токен для шлюза, если он нужен               |
+| `MAIL_FROM`             | нет         | адрес отправителя, по умолчанию `noreply@aurora.local` |
+| `WEB_APP_URL`           | нет         | база ссылки `/reset-password?token=...` в письме    |
+| `PASSWORD_RESET_TTL_MINUTES` | нет    | срок жизни токена, по умолчанию `30` (1–1440)       |
 
 `ConfigModule` и CLI-миграции ищут `.env` сначала в корне репозитория, затем в
 `apps/api/.env`. Валидатор не даст стартовать без `DATABASE_URL` и `JWT_SECRET`.
@@ -106,9 +112,12 @@ pnpm --filter @messenger/api smoke   # API должен быть запущен
 | -------- | -------------------------------- | ----------------------------------------------------- |
 | `POST`   | `/auth/register`                 | регистрация, сразу добавляет в `general`              |
 | `POST`   | `/auth/login`                    | логин, возвращает JWT и профиль                       |
+| `POST`   | `/auth/forgot-password`          | письмо со ссылкой; ответ всегда `204`                 |
+| `POST`   | `/auth/reset-password`           | сменить пароль по токену из письма                    |
 | `GET`    | `/health`                        | живость API, без токена и БД                          |
 | `GET`    | `/users?q=`                      | поиск людей (от 2 символов), только `id` и `username` |
 | `PATCH`  | `/users/me/phone`                | задать телефон, в БД только sha256                    |
+| `PATCH`  | `/users/me/email`                | привязать/сменить email (для восстановления)          |
 | `POST`   | `/users/contacts`                | импорт телефонной книги по хэшам, 10 запросов/мин     |
 | `GET`    | `/rooms`                         | список чатов с `peer` и `lastMessage`                 |
 | `POST`   | `/rooms/direct`                  | личка по username, повторный вызов идемпотентен       |
@@ -183,6 +192,64 @@ curl -X POST http://localhost:3000/push-tokens \
 FCM логируются, мёртвые токены (404/UNREGISTERED) удаляются, бизнес-операция
 продолжается.
 
+## Восстановление пароля по email
+
+Таблица `password_reset_tokens` (миграция `1796169600000-AddPasswordReset`):
+
+| Колонка     | Тип                    | Смысл                                   |
+| ----------- | ---------------------- | --------------------------------------- |
+| `id`        | `uuid` PK              | идентификатор строки                    |
+| `userId`    | `uuid` FK → `users.id` | владелец ссылки, `ON DELETE CASCADE`    |
+| `tokenHash` | `char(64)` UNIQUE      | sha256 токена, самого токена в БД нет   |
+| `expiresAt` | `timestamptz`          | когда ссылка перестаёт работать         |
+| `usedAt`    | `timestamptz` NULL     | когда токен применили (одноразовость)   |
+| `createdAt` | `timestamptz`          | когда запросили восстановление          |
+
+У `users` добавлены `email` (необязательный), `emailLower` (UNIQUE, поиск без
+учёта регистра) и `tokenVersion` (версия сессии для мгновенного отзыва JWT).
+
+Сценарий:
+
+1. Клиент вызывает `POST /auth/forgot-password { email }`. Ответ **всегда
+   `204`**, есть аккаунт или нет: существование пользователя не угадывается.
+2. Если email привязан, сервер гасит все предыдущие активные токены, создаёт
+   новый (32 случайных байта), хранит только его sha256 и отправляет письмо.
+3. Ссылка в письме ведёт на `${WEB_APP_URL}/reset-password?token=...`.
+   Если `WEB_APP_URL` не задан, в письме будет сам токен — фронт может
+   показать форму ввода кода.
+4. Клиент вызывает `POST /auth/reset-password { token, password }`. Неверный,
+   истёкший или уже использованный токен → `400`. Успех → `204`.
+5. Пароль меняется, `tokenVersion` увеличивается: все ранее выданные
+   access-токены сразу отклоняются, а открытые WebSocket-сессии принудительно
+   закрываются. Нужен новый логин.
+
+Правила безопасности:
+
+- в БД только sha256 токена; утечка таблицы не даёт готовых ссылок;
+- токен одноразовый, TTL по умолчанию 30 минут;
+- новый запрос отменяет все старые ссылки пользователя;
+- `forgot-password` и `reset-password` ограничены 10 запросами в минуту с IP;
+- email можно привязать и старому аккаунту: `PATCH /users/me/email` под JWT,
+  чужой адрес → `409`;
+- без `MAIL_WEBHOOK_URL` API стартует и отвечает как обычно, письмо не уходит,
+  в лог пишется одна строка. CI и smoke почту не требуют.
+
+Почтовый шлюз получает `POST` с JSON:
+
+```json
+{
+  "from": "noreply@aurora.local",
+  "to": "user@example.com",
+  "subject": "Aurora: восстановление пароля",
+  "text": "...",
+  "html": "..."
+}
+```
+
+Если задан `MAIL_WEBHOOK_TOKEN`, добавляется заголовок
+`Authorization: Bearer <token>`. Ошибка шлюза логируется, но не превращает
+запрос восстановления в `500` и не раскрывает существование аккаунта.
+
 ## Присутствие (presence)
 
 Контракт — `ChatPresencePayload` в `@messenger/shared`:
@@ -225,7 +292,7 @@ export interface ChatPresencePayload {
 5. `pnpm lint`;
 6. `pnpm build`;
 7. `pnpm --filter @messenger/shared test`;
-8. `pnpm --filter @messenger/api test` — шесть тестов push-токенов;
+8. `pnpm --filter @messenger/api test` — тесты push-токенов и восстановления пароля;
 9. `pnpm --filter @messenger/api migration:run` на чистой PostgreSQL 16;
 10. запуск API, ожидание `/health` до 30 секунд и `smoke`;
 11. при падении печатается лог API.

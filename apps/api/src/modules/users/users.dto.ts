@@ -4,6 +4,7 @@ import {
   ArrayMaxSize,
   ArrayMinSize,
   IsArray,
+  IsEmail,
   IsString,
   Matches,
   MaxLength,
@@ -35,6 +36,19 @@ export class SetPhoneDto {
   @IsString({ message: 'phone должен быть строкой' })
   @MaxLength(64, { message: 'phone слишком длинный' })
   phone!: string;
+}
+
+/**
+ * PATCH /users/me/email.
+ * Нужен существующим аккаунтам, созданным до появления email: без привязки
+ * почты восстановить пароль невозможно.
+ */
+export class SetEmailDto {
+  @Transform(trim)
+  @IsString({ message: 'email должен быть строкой' })
+  @IsEmail({}, { message: 'Некорректный email' })
+  @MaxLength(Limits.emailMax, { message: `email должен быть не длиннее ${Limits.emailMax} символов` })
+  email!: string;
 }
 
 /**

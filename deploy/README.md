@@ -34,6 +34,21 @@ API поднимать только на `127.0.0.1:3010`. Наружу — ко
 rate-limit за nginx добавьте туда `TRUST_PROXY=true`: иначе API видит IP nginx
 `127.0.0.1` и считает всех пользователей одним клиентом.
 
+Для восстановления пароля по email добавьте в тот же `.env`:
+
+```bash
+MAIL_WEBHOOK_URL=https://mail-gateway.example.com/send
+# если шлюз требует токен:
+MAIL_WEBHOOK_TOKEN=
+MAIL_FROM=noreply@your-domain.ru
+WEB_APP_URL=https://your-web-app.ru
+PASSWORD_RESET_TTL_MINUTES=30
+```
+
+`MAIL_WEBHOOK_URL` необязателен: без него API работает, но письма не уходят.
+Шлюз должен принимать `POST` с JSON `{ from, to, subject, text, html }`.
+После добавления переменных перезапустите `messenger-api`.
+
 Демка: http://185.65.200.135:8080
 
 API только на localhost:3010. После ребута API поднимает systemd, nginx поднимается сам.

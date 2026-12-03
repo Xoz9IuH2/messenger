@@ -10,6 +10,11 @@ export function toUsernameLower(username: string): string {
   return username.trim().toLowerCase();
 }
 
+/** Email для поиска и уникальности: регистром почтовые ящики не различаются. */
+export function toEmailLower(email: string): string {
+  return email.trim().toLowerCase();
+}
+
 @Injectable()
 export class UsersService {
   constructor(
@@ -17,13 +22,26 @@ export class UsersService {
     private readonly userRepository: Repository<User>,
   ) {}
 
-  async createUser(username: string, passwordHash: string): Promise<User> {
+  async createUser(username: string, passwordHash: string, email?: string): Promise<User> {
     const user = this.userRepository.create({
       username: username.trim(),
       usernameLower: toUsernameLower(username),
       passwordHash,
+      // Email необязателен: старые клиенты без него продолжают работать.
+      email: email ? email.trim() : null,
+      emailLower: email ? toEmailLower(email) : null,
     });
-    return this.userRepository.save(user);
+    try {
+      return await this.userRepository.save(user);
+    } catch (error) {
+      if (isUniqueViolation(error, 'UQ_users_emailLower')) {
+        throw new ConflictException('Этот email уже привязан к другому аккаунту');
+      }
+      if (isUniqueViolation(error)) {
+        throw new ConflictException('Пользователь с таким username уже есть');
+      }
+      throw error;
+    }
   }
 
   /** Поиск без учёта регистра: и `Alice`, и `alice` найдут одного человека. */
@@ -31,8 +49,48 @@ export class UsersService {
     return this.userRepository.findOneBy({ usernameLower: toUsernameLower(username) });
   }
 
+  /** Поиск для восстановления доступа: `Alice@Mail.Ru` и `alice@mail.ru` — один ящик. */
+  async findByEmail(email: string): Promise<User | null> {
+    return this.userRepository.findOneBy({ emailLower: toEmailLower(email) });
+  }
+
   async findById(id: string): Promise<User | null> {
     return this.userRepository.findOneBy({ id });
+  }
+
+  /**
+   * Привязка или смена email. Отдаём наружу только 204, чтобы в ответе
+   * не светить адрес и не давать перебор по чужим ящикам.
+   */
+  async setEmail(userId: string, email: string): Promise<void> {
+    try {
+      await this.userRepository.update(
+        { id: userId },
+        { email: email.trim(), emailLower: toEmailLower(email) },
+      );
+    } catch (error) {
+      if (isUniqueViolation(error, 'UQ_users_emailLower')) {
+        throw new ConflictException('Этот email уже привязан к другому аккаунту');
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * Смена пароля вместе с увеличением tokenVersion — одним SQL-запросом.
+   * Благодаря версии все ранее выданные JWT перестают действовать сразу,
+   * а не ждут своего expiresIn.
+   */
+  async changePassword(userId: string, passwordHash: string): Promise<void> {
+    const result = await this.userRepository
+      .createQueryBuilder()
+      .update(User)
+      .set({ passwordHash, tokenVersion: () => '"tokenVersion" + 1' })
+      .where('id = :id', { id: userId })
+      .execute();
+    if (!result.affected) {
+      throw new Error('Пользователь для смены пароля не найден');
+    }
   }
 
   /**
@@ -125,10 +183,15 @@ function escapeLike(value: string): string {
 }
 
 /** Postgres отдаёт код нарушения unique-индекса как 23505. */
-function isUniqueViolation(error: unknown): boolean {
-  return (
-    error instanceof QueryFailedError && (error.driverError as { code?: string }).code === '23505'
-  );
+function isUniqueViolation(error: unknown, constraint?: string): boolean {
+  if (!(error instanceof QueryFailedError)) {
+    return false;
+  }
+  const driverError = error.driverError as { code?: string; constraint?: string };
+  if (driverError.code !== '23505') {
+    return false;
+  }
+  return constraint ? driverError.constraint === constraint : true;
 }
 
 /**

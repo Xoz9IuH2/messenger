@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { config as loadDotenv } from 'dotenv';
 import { DataSource } from 'typeorm';
+import { PasswordResetToken } from './modules/auth/password-reset-token.entity.js';
 import { Message } from './modules/messages/message.entity.js';
 import { PushToken } from './modules/push/push-token.entity.js';
 import { RoomMember } from './modules/rooms/room-member.entity.js';
@@ -50,7 +51,7 @@ if (!process.env.DATABASE_URL) {
 export const AppDataSource = new DataSource({
   type: 'postgres',
   url: process.env.DATABASE_URL,
-  entities: [User, Room, RoomMember, Message, PushToken],
+  entities: [User, Room, RoomMember, Message, PushToken, PasswordResetToken],
   migrations: ['src/migrations/*.ts'],
   synchronize: false,
   logging: process.env.DB_LOGGING === 'true',
