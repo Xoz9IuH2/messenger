@@ -124,6 +124,11 @@ export function MobileChatsView() {
                     {room.lastMessage?.text ?? 'Нет сообщений'}
                   </div>
                 </div>
+                {room.unreadCount > 0 ? (
+                  <span className="unread-badge">
+                    {room.unreadCount > 99 ? '99+' : room.unreadCount}
+                  </span>
+                ) : null}
                 {!isGeneral ? (
                   <button
                     type="button"

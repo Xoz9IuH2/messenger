@@ -33,6 +33,34 @@ export function useChats(): ChatState {
 
   const activeRoomIdRef = useRef<string | null>(null);
   const joinedRooms = useRef<Set<string>>(new Set());
+  const myIdRef = useRef(getStoredUser()?.id ?? '');
+
+  /**
+   * Отмечает чат прочитанным на сервере. Счётчик в UI обнуляется сразу, а
+   * запрос уходит в фоне: потеря сети не должна ломать открытие чата.
+   */
+  const postRead = useCallback((roomId: string) => {
+    void apiRequest<void>(`/rooms/${roomId}/read`, { method: 'POST' }).catch(
+      () => {
+        // Молча: локально уже обнулено, повтор произойдёт при следующем открытии.
+      },
+    );
+  }, []);
+
+  /** Обнуляет счётчик комнаты и уведомляет сервер. */
+  const markRead = useCallback(
+    (roomId: string) => {
+      setRooms((prev) =>
+        prev.map((room) =>
+          room.id === roomId && room.unreadCount > 0
+            ? { ...room, unreadCount: 0 }
+            : room,
+        ),
+      );
+      postRead(roomId);
+    },
+    [postRead],
+  );
 
   const load = useCallback(async (preferredId?: string) => {
     try {
@@ -43,6 +71,8 @@ export function useChats(): ChatState {
         list.find((r) => r.id === activeRoomIdRef.current) ??
         null;
       setActiveRoom(next);
+      // Открытый чат считается прочитанным: серверный счётчик обнуляем.
+      if (next) markRead(next.id);
       setError(null);
 
       const socket = getSocket();
@@ -65,7 +95,7 @@ export function useChats(): ChatState {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [markRead]);
 
   useEffect(() => {
     void load();
@@ -80,6 +110,8 @@ export function useChats(): ChatState {
       if (!socket) return;
 
       const handler = (msg: Message) => {
+        const mine = msg.authorId === myIdRef.current;
+        const isActive = activeRoomIdRef.current === msg.roomId;
         setRooms((prev) =>
           sortRoomsByActivity(
             prev.map((room) =>
@@ -92,11 +124,16 @@ export function useChats(): ChatState {
                       createdAt: msg.createdAt,
                       authorUsername: msg.authorUsername,
                     },
+                    // Своё сообщение и открытый чат счётчик не крутят.
+                    unreadCount:
+                      mine || isActive ? room.unreadCount : room.unreadCount + 1,
                   }
                 : room,
             ),
           ),
         );
+        // Пришло в открытый чат — держим серверную отметку актуальной.
+        if (isActive && !mine) postRead(msg.roomId);
       };
 
       const onErr = (err: WsError) => setError(err.message);
@@ -126,7 +163,7 @@ export function useChats(): ChatState {
       unsub();
       detach?.();
     };
-  }, []);
+  }, [postRead]);
 
   useEffect(() => {
     activeRoomIdRef.current = activeRoom?.id ?? null;
@@ -136,12 +173,21 @@ export function useChats(): ChatState {
     }
   }, [activeRoom]);
 
+  /** Выбор чата: сразу обнуляем его счётчик и отмечаем прочитанным на сервере. */
+  const selectRoom = useCallback(
+    (room: Room | null) => {
+      setActiveRoom(room);
+      if (room) markRead(room.id);
+    },
+    [markRead],
+  );
+
   return {
     rooms,
     activeRoom,
     loading,
     error,
-    setActiveRoom,
+    setActiveRoom: selectRoom,
     reload: load,
   };
 }

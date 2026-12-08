@@ -118,7 +118,7 @@ export class RoomsService implements OnApplicationBootstrap {
     return (await this.toClientRooms(rooms, userId)).sort(compareRooms);
   }
 
-  /** Дополняет комнаты данными для отрисовки списка: peer и lastMessage. */
+  /** Дополняет комнаты данными для отрисовки списка: peer, lastMessage и unread. */
   private async toClientRooms(rooms: RoomEntity[], userId: string): Promise<Room[]> {
     if (rooms.length === 0) {
       return [];
@@ -128,13 +128,19 @@ export class RoomsService implements OnApplicationBootstrap {
       .filter((room) => room.type === RoomType.Private)
       .map((room) => room.id);
 
-    const [peers, lastMessages] = await Promise.all([
+    const [peers, lastMessages, unread] = await Promise.all([
       this.peersByRoom(privateIds, userId),
       this.lastMessagesByRoom(roomIds),
+      this.unreadCountsByRoom(roomIds, userId),
     ]);
 
     return rooms.map((room) =>
-      toSharedRoom(room, peers.get(room.id) ?? null, lastMessages.get(room.id) ?? null),
+      toSharedRoom(
+        room,
+        peers.get(room.id) ?? null,
+        lastMessages.get(room.id) ?? null,
+        unread.get(room.id) ?? 0,
+      ),
     );
   }
 
@@ -196,6 +202,53 @@ export class RoomsService implements OnApplicationBootstrap {
       });
     }
     return result;
+  }
+
+  /**
+   * Непрочитанные по каждому чату: сколько чужих (не моих) видимых сообщений
+   * пришло после того, как я в последний раз открывал чат. За точку отсчёта
+   * берём `lastReadAt`, а если не читал ни разу — момент вступления `joinedAt`.
+   * Считаем одним запросом с группировкой по комнате.
+   */
+  private async unreadCountsByRoom(
+    roomIds: string[],
+    userId: string,
+  ): Promise<Map<string, number>> {
+    const result = new Map<string, number>();
+    if (roomIds.length === 0) {
+      return result;
+    }
+
+    const rows = await this.messages
+      .createQueryBuilder('message')
+      // Присоединяем мою строку участника: из неё берём точку отсчёта.
+      .innerJoin(
+        RoomMemberEntity,
+        'member',
+        'member."roomId" = message."roomId" AND member."userId" = :userId',
+        { userId },
+      )
+      .select('message."roomId"', 'roomId')
+      .addSelect('COUNT(*)', 'count')
+      .where('message."roomId" IN (:...roomIds)', { roomIds })
+      .andWhere('message."deletedAt" IS NULL')
+      .andWhere('message."authorId" <> :userId', { userId })
+      .andWhere(
+        'message."createdAt" > COALESCE(member."lastReadAt", member."joinedAt")',
+      )
+      .groupBy('message."roomId"')
+      .getRawMany<{ roomId: string; count: string }>();
+
+    for (const row of rows) {
+      result.set(row.roomId, Number(row.count));
+    }
+    return result;
+  }
+
+  /** Отметить чат прочитанным: точка отсчёта непрочитанных сдвигается на «сейчас». */
+  async markRead(roomId: string, userId: string): Promise<void> {
+    await this.assertMember(roomId, userId);
+    await this.members.update({ roomId, userId }, { lastReadAt: new Date() });
   }
 
   async getRoomForMember(roomId: string, userId: string): Promise<Room> {
@@ -363,6 +416,7 @@ function toSharedRoom(
   room: RoomEntity,
   peer: RoomPeer | null,
   lastMessage: RoomLastMessage | null,
+  unreadCount: number,
 ): Room {
   return {
     id: room.id,
@@ -372,6 +426,7 @@ function toSharedRoom(
     createdAt: room.createdAt.toISOString(),
     peer,
     lastMessage,
+    unreadCount,
   };
 }
 

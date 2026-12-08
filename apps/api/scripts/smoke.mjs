@@ -572,6 +572,53 @@ check(
   `peer=${JSON.stringify(daveRoom?.peer)}`,
 );
 
+// --- Непрочитанные: чужое считается, своё — нет, /read обнуляет ---
+// Заходим обоими сокетами в личку, bob пишет — у alice должен появиться счётчик.
+aliceSocket.socket.emit('room:join', directId);
+bobSocket.socket.emit('room:join', directId);
+const unreadText = `unread run ${RUN}`;
+const waitUnread = waitForEvent(
+  aliceSocket.socket,
+  'message:new',
+  (m) => m.roomId === directId && m.text === unreadText,
+);
+bobSocket.socket.emit('message:send', { roomId: directId, text: unreadText });
+const unreadDelivered = await waitUnread;
+check('сообщение bob дошло до alice в личке', Boolean(unreadDelivered));
+
+const roomsUnread = (await api('GET', '/rooms', undefined, alice.token)).body;
+const unreadRoom = Array.isArray(roomsUnread)
+  ? roomsUnread.find((room) => room.id === directId)
+  : undefined;
+check(
+  'чужое сообщение даёт unreadCount >= 1',
+  typeof unreadRoom?.unreadCount === 'number' && unreadRoom.unreadCount >= 1,
+  `unread=${unreadRoom?.unreadCount}`,
+);
+
+const bobRoomsUnread = (await api('GET', '/rooms', undefined, bob.token)).body;
+const bobUnreadRoom = Array.isArray(bobRoomsUnread)
+  ? bobRoomsUnread.find((room) => room.id === directId)
+  : undefined;
+check(
+  'своё сообщение не считается непрочитанным',
+  bobUnreadRoom?.unreadCount === 0,
+  `unread=${bobUnreadRoom?.unreadCount}`,
+);
+
+const markRead = await api('POST', `/rooms/${directId}/read`, undefined, alice.token);
+check('POST /rooms/:id/read -> 204', markRead.status === 204, `код ${markRead.status}`);
+const roomsAfterRead = (await api('GET', '/rooms', undefined, alice.token)).body;
+const readRoom = Array.isArray(roomsAfterRead)
+  ? roomsAfterRead.find((room) => room.id === directId)
+  : undefined;
+check('после отметки unreadCount = 0', readRoom?.unreadCount === 0, `unread=${readRoom?.unreadCount}`);
+
+const markReadNoAuth = await api('POST', `/rooms/${directId}/read`);
+check('POST /rooms/:id/read без токена -> 401', markReadNoAuth.status === 401, `код ${markReadNoAuth.status}`);
+const markReadStranger = await api('POST', `/rooms/${directId}/read`, undefined, carol.token);
+check('отметить чужой чат прочитанным нельзя (403)', markReadStranger.status === 403, `код ${markReadStranger.status}`);
+
 // --- Поиск людей ---
 const foundBob = await api('GET', '/users?q=bo', undefined, alice.token);
 const foundList = Array.isArray(foundBob.body) ? foundBob.body : [];

@@ -5,7 +5,7 @@ import { onSocketReady } from '../lib/socket';
 import { getToken, getUser } from '../lib/auth-storage';
 import { errorMessage } from '../lib/error-message';
 import { formatPreviewTime, formatTime, toInitials } from '../lib/format';
-import { setActiveChat } from '../lib/active-chat';
+import { setActiveChat, getActiveChat } from '../lib/active-chat';
 import {
   Limits,
   prependMessages,
@@ -28,6 +28,8 @@ export interface ChatPreview {
   time: string;
   isGroup: boolean;
   justUpdated?: boolean;
+  /** Сколько чужих сообщений ещё не прочитано. */
+  unreadCount: number;
 }
 
 export interface ChatMessage {
@@ -66,6 +68,8 @@ export interface ChatState {
   error: string | null;
   setActiveRoom: (room: Room | null) => void;
   reload: (silent?: boolean, highlightRoomId?: string) => Promise<void>;
+  /** Отметить чат прочитанным: локально обнуляем счётчик и уведомляем сервер. */
+  markRead: (roomId: string) => void;
 }
 
 function roomToPreview(room: Room, justUpdated = false): ChatPreview {
@@ -87,6 +91,9 @@ function roomToPreview(room: Room, justUpdated = false): ChatPreview {
     time,
     isGroup: !isPrivate,
     justUpdated,
+    // Открытый чат читается по определению: счётчик для него всегда 0, даже
+    // если ответ сервера ещё не успел обновиться после отметки о прочтении.
+    unreadCount: room.id === getActiveChat() ? 0 : room.unreadCount,
   };
 }
 
@@ -112,6 +119,34 @@ export function useChats(): ChatState {
   const joinedRooms = useRef<Set<string>>(new Set());
   const highlightTimers = useRef<Map<string, ReturnType<typeof setTimeout>>>(
     new Map(),
+  );
+
+  /** Фоновая отметка прочтения на сервере: сеть может отвалиться — молчим. */
+  const postRead = useCallback((roomId: string) => {
+    void (async () => {
+      const token = await getToken();
+      if (!token) return;
+      await apiRequest<void>(`/rooms/${roomId}/read`, {
+        method: 'POST',
+        token,
+      }).catch(() => {
+        // Локально уже обнулено, повторим при следующем открытии.
+      });
+    })();
+  }, []);
+
+  /** Обнуляет счётчик комнаты в списке и уведомляет сервер. */
+  const markRead = useCallback(
+    (roomId: string) => {
+      setRooms((prev) =>
+        prev.map((r) => (r.id === roomId ? { ...r, unreadCount: 0 } : r)),
+      );
+      setChats((prev) =>
+        prev.map((c) => (c.id === roomId ? { ...c, unreadCount: 0 } : c)),
+      );
+      postRead(roomId);
+    },
+    [postRead],
   );
 
   const load = useCallback(
@@ -175,6 +210,10 @@ export function useChats(): ChatState {
 
         load(true, m.roomId);
 
+        // Сообщение в открытом чате — сразу отмечаем прочитанным, чтобы
+        // счётчик не «мигнул» после фоновой перезагрузки списка.
+        if (m.roomId === getActiveChat()) markRead(m.roomId);
+
         const existing = highlightTimers.current.get(m.roomId);
         if (existing) clearTimeout(existing);
 
@@ -217,7 +256,7 @@ export function useChats(): ChatState {
       highlightTimers.current.forEach((t) => clearTimeout(t));
       highlightTimers.current.clear();
     };
-  }, [load]);
+  }, [load, markRead]);
 
   return {
     chats,
@@ -227,6 +266,7 @@ export function useChats(): ChatState {
     error,
     setActiveRoom,
     reload: load,
+    markRead,
   };
 }
 

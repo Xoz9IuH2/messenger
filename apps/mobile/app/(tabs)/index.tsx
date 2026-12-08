@@ -153,6 +153,7 @@ export default function ChatsScreen() {
               time={item.time}
               justUpdated={item.justUpdated}
               online={isOnline(item.id, peerByRoom.get(item.id))}
+              unreadCount={item.unreadCount}
               onPress={() => router.push(`/chat/${item.id}`)}
             />
           )}

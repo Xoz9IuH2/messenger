@@ -121,6 +121,11 @@ export function ChatsListView() {
                   </h4>
                   <p>{room.lastMessage?.text ?? 'Нет сообщений'}</p>
                 </div>
+                {room.unreadCount > 0 ? (
+                  <span className="unread-badge">
+                    {room.unreadCount > 99 ? '99+' : room.unreadCount}
+                  </span>
+                ) : null}
                 {!isGeneral ? (
                   <button
                     type="button"

@@ -105,6 +105,8 @@ export interface Room {
   peer: RoomPeer | null;
   /** Последнее видимое сообщение или null, если чат пустой. */
   lastMessage: RoomLastMessage | null;
+  /** Сколько сообщений в чате я ещё не прочитал (без учёта своих). */
+  unreadCount: number;
 }
 
 /** Публичные данные пользователя — без пароля и без даты регистрации. */

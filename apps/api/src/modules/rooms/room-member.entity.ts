@@ -31,6 +31,13 @@ export class RoomMember {
   @CreateDateColumn({ type: 'timestamptz' })
   joinedAt!: Date;
 
+  /**
+   * Когда участник последний раз читал чат. NULL — не открывал с момента
+   * вступления; тогда непрочитанным считается всё после `joinedAt`.
+   */
+  @Column({ type: 'timestamptz', nullable: true })
+  lastReadAt!: Date | null;
+
   @ManyToOne(() => Room, { onDelete: 'CASCADE' })
   @JoinColumn({ name: 'roomId' })
   room!: Room;

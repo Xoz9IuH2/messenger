@@ -38,6 +38,16 @@ export class RoomsController {
     return this.roomsService.createDirectRoom(user.id, body.username);
   }
 
+  /** Отметить чат прочитанным: счётчик непрочитанных обнуляется. */
+  @Post(':id/read')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async markRead(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: AuthUser,
+  ): Promise<void> {
+    await this.roomsService.markRead(id, user.id);
+  }
+
   @Get(':id/members')
   listMembers(
     @Param('id', ParseUUIDPipe) id: string,

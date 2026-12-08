@@ -19,6 +19,7 @@ import { MessageBubble } from '../../components/MessageBubble';
 import { MessageInput } from '../../components/MessageInput';
 import { ConfirmModal } from '../../components/ConfirmModal';
 import { useChatMessages, ChatMessage } from '../../hooks/useChats';
+import { useChats } from '../../lib/chats-context';
 import { usePresence } from '../../lib/presence-context';
 import { toInitials } from '../../lib/format';
 import type { ThemeColors } from '../../theme/colors';
@@ -48,6 +49,7 @@ export default function ChatScreen() {
     deleteMessage,
     reload,
   } = useChatMessages(String(id));
+  const { markRead } = useChats();
 
   const listRef = useRef<FlatList<ChatMessage>>(null);
   const atBottomRef = useRef(true);
@@ -62,6 +64,11 @@ export default function ChatScreen() {
   useEffect(() => {
     if (deleted) router.replace('/(tabs)');
   }, [deleted]);
+
+  // Открытие чата = прочтение: обнуляем счётчик и отмечаем на сервере.
+  useEffect(() => {
+    markRead(String(id));
+  }, [id, markRead]);
 
   // Реагируем на изменения списка: подгрузка истории сверху не должна дёргать
   // скролл, а новое сообщение — прокручивает к низу, только если мы там.

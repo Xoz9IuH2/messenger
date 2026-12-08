@@ -18,6 +18,7 @@ interface Props {
   time: string;
   justUpdated?: boolean;
   online?: boolean;
+  unreadCount?: number;
   onPress?: () => void;
 }
 
@@ -30,6 +31,7 @@ export function ChatListItem({
   time,
   justUpdated,
   online,
+  unreadCount = 0,
   onPress,
 }: Props) {
   const styles = useStyles(stylesFor);
@@ -74,6 +76,13 @@ export function ChatListItem({
           >
             {preview}
           </Text>
+          {unreadCount > 0 ? (
+            <View style={styles.unreadBadge}>
+              <Text style={styles.unreadText}>
+                {unreadCount > 99 ? '99+' : unreadCount}
+              </Text>
+            </View>
+          ) : null}
         </View>
       </View>
     </AnimatedPressable>
@@ -100,4 +109,14 @@ const stylesFor = (colors: ThemeColors) => StyleSheet.create({
   time: { fontSize: 12, color: colors.textMuted },
   preview: { fontSize: 14, color: colors.textMuted, flex: 1 },
   previewNew: { color: colors.textPrimary, fontWeight: '600' },
+  unreadBadge: {
+    minWidth: 20,
+    height: 20,
+    borderRadius: 10,
+    paddingHorizontal: 6,
+    backgroundColor: colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  unreadText: { color: '#fff', fontSize: 11, fontWeight: '700' },
 });
