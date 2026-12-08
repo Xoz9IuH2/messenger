@@ -20,11 +20,25 @@ export function validateEnv(raw: Record<string, unknown>): Record<string, unknow
     errors.push('DB_SYNCHRONIZE=true запрещено в production — там работают миграции');
   }
 
-  // Почта необязательна: без MAIL_WEBHOOK_URL API работает, письма не уходят.
-  // Но если адрес задан, он должен быть HTTP(S), иначе письмо молча не отправится.
+  // Почта необязательна: без SMTP и без MAIL_WEBHOOK_URL API работает,
+  // письма не уходят. Но заданные значения должны быть валидными, иначе
+  // письмо молча не отправится (или транспорт не поднимется).
   const mailWebhook = raw.MAIL_WEBHOOK_URL;
   if (mailWebhook && !/^https?:\/\//i.test(String(mailWebhook))) {
     errors.push('MAIL_WEBHOOK_URL должен начинаться с http:// или https://');
+  }
+
+  const mailPort = raw.MAIL_PORT;
+  if (mailPort !== undefined && mailPort !== '') {
+    const parsedPort = Number(mailPort);
+    if (!Number.isInteger(parsedPort) || parsedPort < 1 || parsedPort > 65535) {
+      errors.push('MAIL_PORT должен быть целым числом от 1 до 65535');
+    }
+  }
+
+  const mailSecure = raw.MAIL_SECURE;
+  if (mailSecure !== undefined && mailSecure !== '' && !/^(true|false)$/i.test(String(mailSecure))) {
+    errors.push('MAIL_SECURE должен быть true или false');
   }
 
   const webAppUrl = raw.WEB_APP_URL;

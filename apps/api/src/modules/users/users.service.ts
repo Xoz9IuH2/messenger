@@ -4,6 +4,7 @@ import { Limits, normalizePhone, type UserPreview } from '@messenger/shared';
 import { In, QueryFailedError, Repository } from 'typeorm';
 import { hashPhone } from './phone-hash.js';
 import { User } from './user.entity.js';
+import { UserContact } from './user-contact.entity.js';
 
 /** Имя для сравнения: как ввёл — хранится, для сравнения — всегда нижний регистр. */
 export function toUsernameLower(username: string): string {
@@ -20,6 +21,8 @@ export class UsersService {
   constructor(
     @InjectRepository(User)
     private readonly userRepository: Repository<User>,
+    @InjectRepository(UserContact)
+    private readonly contactsRepository: Repository<UserContact>,
   ) {}
 
   async createUser(username: string, passwordHash: string, email?: string): Promise<User> {
@@ -139,6 +142,50 @@ export class UsersService {
       .getMany();
 
     return found.map((user) => ({ id: user.id, username: user.username }));
+  }
+
+  /**
+   * Контакты аккаунта. Их сохраняет мобильное приложение, когда находит людей
+   * по телефонной книге, чтобы те же люди были видны в вебе и на других
+   * устройствах. Наружу отдаём только id и username.
+   */
+  async listContacts(ownerId: string): Promise<UserPreview[]> {
+    const rows = await this.contactsRepository
+      .createQueryBuilder('c')
+      // innerJoin по contactId: удалённый пользователь не должен «висеть».
+      .innerJoin(User, 'u', 'u.id = c."contactId"')
+      .select('u.id', 'id')
+      .addSelect('u.username', 'username')
+      .where('c."ownerId" = :ownerId', { ownerId })
+      .orderBy('u."usernameLower"', 'ASC')
+      .getRawMany<{ id: string; username: string }>();
+    return rows.map((row) => ({ id: row.id, username: row.username }));
+  }
+
+  /**
+   * Сохранить найденных людей за аккаунтом. Идемпотентно: повторный вызов
+   * не создаёт дублей (составной первичный ключ + ON CONFLICT DO NOTHING).
+   * Себя и несуществующих пользователей молча пропускаем.
+   */
+  async syncContacts(ownerId: string, userIds: string[]): Promise<void> {
+    const unique = [...new Set(userIds)].filter((id) => id !== ownerId);
+    if (unique.length === 0) {
+      return;
+    }
+
+    // Оставляем только реальных пользователей: иначе FK-констрейнт уронит вставку.
+    const existing = await this.userRepository.findBy({ id: In(unique) });
+    if (existing.length === 0) {
+      return;
+    }
+
+    await this.contactsRepository
+      .createQueryBuilder()
+      .insert()
+      .into(UserContact)
+      .values(existing.map((user) => ({ ownerId, contactId: user.id })))
+      .orIgnore()
+      .execute();
   }
 
   /** Многие пользователи сразу — чтобы одним запросом найти, кого из списка нет. */

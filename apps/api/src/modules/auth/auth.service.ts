@@ -20,7 +20,9 @@ export class AuthService {
     }
 
     const passwordHash = await bcrypt.hash(password, 10);
-    // Email необязателен: старые клиенты присылают только username/password.
+    // Контракт регистрации требует email (его проверяет RegisterDto); параметр
+    // оставлен необязательным, чтобы существующие вызовы и старые аккаунты
+    // без почты продолжали работать.
     const user = await this.usersService.createUser(username, passwordHash, email);
 
     // Каждый новый участник сразу попадает в общую комнату general:
@@ -31,8 +33,13 @@ export class AuthService {
     return this.toSharedUser(user);
   }
 
-  async login(username: string, password: string): Promise<LoginResponse> {
-    const user = await this.usersService.findByUsername(username);
+  async login(identifier: string, password: string): Promise<LoginResponse> {
+    // В одном поле принимаем и имя пользователя, и email: username-ы не содержат
+    // «@», поэтому сначала ищем по имени, а если не нашли — по почте. На экране
+    // входа это отдельные поля, но на провод уходит выбранное значение.
+    const user =
+      (await this.usersService.findByUsername(identifier)) ??
+      (await this.usersService.findByEmail(identifier));
     // Одинаковая ошибка и на «нет такого юзера», и на «неверный пароль»:
     // иначе можно перебором выяснить, какие username вообще существуют.
     if (!user) {
@@ -44,6 +51,19 @@ export class AuthService {
       throw new UnauthorizedException('Invalid credentials');
     }
 
+    return this.issueSession(user);
+  }
+
+  /**
+   * Выдать пару «токен + профиль» для уже проверенного пользователя.
+   * Используется и обычным входом, и входом по QR-коду.
+   */
+  async issueSession(user: {
+    id: string;
+    username: string;
+    tokenVersion: number;
+    createdAt: Date;
+  }): Promise<LoginResponse> {
     const accessToken = await this.jwt.signAsync({
       sub: user.id,
       username: user.username,

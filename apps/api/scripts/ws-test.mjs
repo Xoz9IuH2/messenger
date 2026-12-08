@@ -34,7 +34,11 @@ async function api(method, path, body, token) {
 }
 
 // Пользователя может не быть — регистрируем и продолжаем.
-const registration = await api('POST', '/auth/register', { username, password });
+const registration = await api('POST', '/auth/register', {
+  username,
+  password,
+  email: `${username}@example.com`,
+});
 console.log(`register ${username} -> ${registration.status}`);
 
 const login = await api('POST', '/auth/login', { username, password });

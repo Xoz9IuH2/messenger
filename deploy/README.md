@@ -34,7 +34,23 @@ API поднимать только на `127.0.0.1:3010`. Наружу — ко
 rate-limit за nginx добавьте туда `TRUST_PROXY=true`: иначе API видит IP nginx
 `127.0.0.1` и считает всех пользователей одним клиентом.
 
-Для восстановления пароля по email добавьте в тот же `.env`:
+Для восстановления пароля по email добавьте в тот же `.env` один из вариантов.
+
+SMTP (рекомендуется) — работает с любым провайдером (Яндекс, Gmail с «паролем
+приложения», Resend, SendGrid):
+
+```bash
+MAIL_HOST=smtp.yandex.ru
+MAIL_PORT=465
+MAIL_SECURE=true
+MAIL_USER=robot@your-domain.ru
+MAIL_PASS=пароль-или-пароль-приложения
+MAIL_FROM=robot@your-domain.ru
+WEB_APP_URL=https://your-web-app.ru
+PASSWORD_RESET_TTL_MINUTES=30
+```
+
+HTTP-шлюз (альтернатива, если рядом стоит отдельный SMTP-мост):
 
 ```bash
 MAIL_WEBHOOK_URL=https://mail-gateway.example.com/send
@@ -45,9 +61,11 @@ WEB_APP_URL=https://your-web-app.ru
 PASSWORD_RESET_TTL_MINUTES=30
 ```
 
-`MAIL_WEBHOOK_URL` необязателен: без него API работает, но письма не уходят.
-Шлюз должен принимать `POST` с JSON `{ from, to, subject, text, html }`.
-После добавления переменных перезапустите `messenger-api`.
+Почта необязательна: без SMTP и без `MAIL_WEBHOOK_URL` API работает, но письма
+не уходят. Шлюз должен принимать `POST` с JSON `{ from, to, subject, text, html }`.
+Для реальной доставки `MAIL_FROM` — существующий ящик того же домена/провайдера
+(иначе письма уходят в спам или отклоняются). После добавления переменных
+перезапустите `messenger-api`.
 
 Демка: http://185.65.200.135:8080
 

@@ -66,7 +66,12 @@ async function api(method, path, body, token) {
 
 /** Регистрирует, если ещё нет, и логинится. Возвращает токен и профиль. */
 async function registerAndLogin(username) {
-  const registration = await api('POST', '/auth/register', { username, password: PASSWORD });
+  const email = `${username}@example.com`;
+  const registration = await api('POST', '/auth/register', {
+    username,
+    password: PASSWORD,
+    email,
+  });
   const login = await api('POST', '/auth/login', { username, password: PASSWORD });
   if (login.status !== 201) {
     console.error(
@@ -201,13 +206,24 @@ check(
 // привязка почты под JWT, конфликт чужого адреса и отказ по мусорному токену.
 const mailUser = `mail_${RUN}`;
 const mailUserEmail = `${mailUser}@example.com`;
+
+const registerNoEmail = await api('POST', '/auth/register', {
+  username: `noemail_${RUN}`,
+  password: PASSWORD,
+});
+check(
+  'регистрация без email -> 400 (почта обязательна)',
+  registerNoEmail.status === 400,
+  `код ${registerNoEmail.status}`,
+);
+
 const mailRegister = await api('POST', '/auth/register', {
   username: mailUser,
   password: PASSWORD,
   email: mailUserEmail,
 });
 check(
-  'регистрация с необязательным email -> 201',
+  'регистрация с email -> 201',
   mailRegister.status === 201 && mailRegister.body?.username === mailUser,
   `код ${mailRegister.status}`,
 );
@@ -222,6 +238,16 @@ check(
   'логин нового пользователя с email -> 201 и токен',
   mailLogin.status === 201 && Boolean(mailToken),
   `код ${mailLogin.status}`,
+);
+
+const mailLoginByEmail = await api('POST', '/auth/login', {
+  username: mailUserEmail,
+  password: PASSWORD,
+});
+check(
+  'вход по email (в поле username) -> 201 и токен',
+  mailLoginByEmail.status === 201 && Boolean(mailLoginByEmail.body?.accessToken),
+  `код ${mailLoginByEmail.status}`,
 );
 
 const setEmailNoAuth = await api('PATCH', '/users/me/email', { email: `${mailUser}@example.com` });
@@ -278,6 +304,93 @@ check(
   'reset-password: короткий пароль -> 400',
   resetShortPassword.status === 400,
   `код ${resetShortPassword.status}`,
+);
+
+// --- Вход по QR-коду (связка «телефон → веб») ---
+// Браузер создаёт запрос, телефон (под JWT) подтверждает, браузер забирает
+// токен ровно один раз. Секрет не попадает в QR и проверяется при выдаче.
+const qrCreate = await api('POST', '/auth/qr/create');
+check(
+  'qr: создание запроса -> 201 с code/secret/expiresAt',
+  qrCreate.status === 201 &&
+    typeof qrCreate.body?.code === 'string' &&
+    typeof qrCreate.body?.secret === 'string' &&
+    typeof qrCreate.body?.expiresAt === 'string',
+  `код ${qrCreate.status}`,
+);
+const qrCode = qrCreate.body?.code;
+const qrSecret = qrCreate.body?.secret;
+
+const qrStatusPending = await api(
+  'GET',
+  `/auth/qr/status?code=${encodeURIComponent(qrCode)}&secret=${encodeURIComponent(qrSecret)}`,
+);
+check(
+  'qr: до подтверждения статус pending',
+  qrStatusPending.status === 200 && qrStatusPending.body?.status === 'pending',
+  `статус ${qrStatusPending.body?.status}`,
+);
+
+const qrStatusWrongSecret = await api(
+  'GET',
+  `/auth/qr/status?code=${encodeURIComponent(qrCode)}&secret=${'x'.repeat(32)}`,
+);
+check(
+  'qr: чужой secret не даёт токен (expired)',
+  qrStatusWrongSecret.status === 200 && qrStatusWrongSecret.body?.status === 'expired',
+  `статус ${qrStatusWrongSecret.body?.status}`,
+);
+
+const qrApproveNoAuth = await api('POST', '/auth/qr/approve', { code: qrCode });
+check(
+  'qr: approve без JWT -> 401',
+  qrApproveNoAuth.status === 401,
+  `код ${qrApproveNoAuth.status}`,
+);
+
+const qrApproveUnknown = await api(
+  'POST',
+  '/auth/qr/approve',
+  { code: 'deadbeefdeadbeefdeadbeef' },
+  alice.token,
+);
+check(
+  'qr: approve несуществующего кода -> 400',
+  qrApproveUnknown.status === 400,
+  `код ${qrApproveUnknown.status}`,
+);
+
+const qrApprove = await api('POST', '/auth/qr/approve', { code: qrCode }, alice.token);
+check('qr: телефон подтвердил вход -> 204', qrApprove.status === 204, `код ${qrApprove.status}`);
+
+const qrApproveAgain = await api('POST', '/auth/qr/approve', { code: qrCode }, alice.token);
+check(
+  'qr: повторное подтверждение идемпотентно -> 204',
+  qrApproveAgain.status === 204,
+  `код ${qrApproveAgain.status}`,
+);
+
+const qrStatusConfirmed = await api(
+  'GET',
+  `/auth/qr/status?code=${encodeURIComponent(qrCode)}&secret=${encodeURIComponent(qrSecret)}`,
+);
+check(
+  'qr: браузер забрал токен (confirmed)',
+  qrStatusConfirmed.status === 200 &&
+    qrStatusConfirmed.body?.status === 'confirmed' &&
+    typeof qrStatusConfirmed.body?.accessToken === 'string' &&
+    qrStatusConfirmed.body?.user?.username?.toLowerCase() === 'alice',
+  `статус ${qrStatusConfirmed.body?.status}, user ${qrStatusConfirmed.body?.user?.username}`,
+);
+
+const qrStatusReused = await api(
+  'GET',
+  `/auth/qr/status?code=${encodeURIComponent(qrCode)}&secret=${encodeURIComponent(qrSecret)}`,
+);
+check(
+  'qr: код одноразовый — повторный опрос даёт expired',
+  qrStatusReused.status === 200 && qrStatusReused.body?.status === 'expired',
+  `статус ${qrStatusReused.body?.status}`,
 );
 
 // --- Чаты: general есть у всех троих ---
@@ -647,6 +760,85 @@ check(
   'POST /users/contacts без токена -> 401',
   contactsNoAuth.status === 401,
   `код ${contactsNoAuth.status}`,
+);
+
+// --- Контакты аккаунта (GET/POST /contacts) ---
+// Их сохраняет мобильное приложение после поиска по телефонной книге,
+// чтобы те же люди были видны в вебе. Мерж идемпотентен, список — только id+username.
+const contactsListNoAuth = await api('GET', '/contacts');
+check(
+  'GET /contacts без токена -> 401',
+  contactsListNoAuth.status === 401,
+  `код ${contactsListNoAuth.status}`,
+);
+
+const contactsSyncNoAuth = await api('POST', '/contacts', { userIds: [bob.user.id] });
+check(
+  'POST /contacts без токена -> 401',
+  contactsSyncNoAuth.status === 401,
+  `код ${contactsSyncNoAuth.status}`,
+);
+
+const contactsBadBody = await api('POST', '/contacts', { userIds: ['not-a-uuid'] }, alice.token);
+check(
+  'POST /contacts с мусорным id -> 400',
+  contactsBadBody.status === 400,
+  `код ${contactsBadBody.status}`,
+);
+
+const contactsSync = await api('POST', '/contacts', { userIds: [bob.user.id] }, alice.token);
+check(
+  'POST /contacts сохраняет контакт -> 204 без тела',
+  contactsSync.status === 204 && !contactsSync.body,
+  `код ${contactsSync.status}, тело: ${JSON.stringify(contactsSync.body)}`,
+);
+
+const contactsSyncAgain = await api(
+  'POST',
+  '/contacts',
+  { userIds: [bob.user.id, bob.user.id] },
+  alice.token,
+);
+const aliceContacts = (await api('GET', '/contacts', undefined, alice.token)).body;
+check(
+  'повторная синхронизация и дубли id не создают дублей',
+  contactsSyncAgain.status === 204 &&
+    Array.isArray(aliceContacts) &&
+    aliceContacts.filter((u) => u.id === bob.user.id).length === 1,
+  `контактов: ${Array.isArray(aliceContacts) ? aliceContacts.length : '—'}`,
+);
+check(
+  'в /contacts только id и username',
+  Array.isArray(aliceContacts) &&
+    aliceContacts.every((u) => Object.keys(u).sort().join(',') === 'id,username'),
+);
+
+const contactsSelfOnly = await api('POST', '/contacts', { userIds: [alice.user.id] }, alice.token);
+const aliceContactsAfterSelf = (await api('GET', '/contacts', undefined, alice.token)).body;
+check(
+  'себя в контакты не добавляем',
+  contactsSelfOnly.status === 204 &&
+    Array.isArray(aliceContactsAfterSelf) &&
+    !aliceContactsAfterSelf.some((u) => u.id === alice.user.id),
+);
+
+const contactsGhost = await api(
+  'POST',
+  '/contacts',
+  { userIds: ['00000000-0000-4000-8000-000000000000'] },
+  alice.token,
+);
+check(
+  'несуществующий id молча игнорируется -> 204',
+  contactsGhost.status === 204,
+  `код ${contactsGhost.status}`,
+);
+
+const carolContacts = (await api('GET', '/contacts', undefined, carol.token)).body;
+check(
+  'контакты не утекают к другому аккаунту',
+  Array.isArray(carolContacts) && !carolContacts.some((u) => u.id === bob.user.id),
+  `у carol контактов: ${Array.isArray(carolContacts) ? carolContacts.length : '—'}`,
 );
 
 check(

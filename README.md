@@ -32,7 +32,7 @@ apps/api
     common/      JWT-guard и декоратор текущего пользователя
     config/      валидация обязательных env
   scripts/       smoke, ws-test, explain, typeorm-cli
-  test/          юнит-тесты push-токенов и восстановления пароля
+  test/          юнит-тесты auth, push-токенов, сброса пароля и QR-входа
 apps/web         React + Vite: чаты, крипта, профиль, восстановление пароля
 apps/mobile      Expo/React Native: те же экраны + push и импорт контактов
 apps/desktop     Electron-обёртка веб-клиента
@@ -74,6 +74,7 @@ pnpm dev:web   # http://localhost:5173
 | ----------------------- | ----------- | --------------------------------------------------- |
 | `DATABASE_URL`          | да          | строка подключения PostgreSQL                       |
 | `JWT_SECRET`            | да          | подпись JWT, от 16 символов (в проде — 32+)         |
+| `JWT_EXPIRES_IN`        | нет         | срок жизни access-токена, по умолчанию `30d`         |
 | `PORT`                  | нет         | порт API, по умолчанию `3000`                       |
 | `TRUST_PROXY`           | нет         | `true` за nginx, чтобы rate-limit видел реальный IP |
 | `DB_SYNCHRONIZE`        | нет         | только локально `true`; в проде `false` + миграции  |
@@ -81,11 +82,17 @@ pnpm dev:web   # http://localhost:5173
 | `FIREBASE_PROJECT_ID`   | нет         | push; без него отправка выключена                   |
 | `FIREBASE_CLIENT_EMAIL` | нет         | service account                                     |
 | `FIREBASE_PRIVATE_KEY`  | нет         | ключ можно писать одной строкой с `\n`              |
-| `MAIL_WEBHOOK_URL`      | нет         | HTTP-шлюз писем; без него письма не уходят          |
+| `MAIL_HOST`             | нет         | SMTP-хост для реальной отправки писем                |
+| `MAIL_PORT`             | нет         | SMTP-порт, по умолчанию `465`                        |
+| `MAIL_SECURE`           | нет         | `true` на 465 (implicit TLS), `false` на 587; иначе выводится из порта |
+| `MAIL_USER`             | нет         | логин SMTP                                           |
+| `MAIL_PASS`             | нет         | пароль SMTP (для Gmail — «пароль приложения»)        |
+| `MAIL_WEBHOOK_URL`      | нет         | HTTP-шлюз писем (если SMTP не задан)                 |
 | `MAIL_WEBHOOK_TOKEN`    | нет         | Bearer-токен для шлюза, если он нужен               |
 | `MAIL_FROM`             | нет         | адрес отправителя, по умолчанию `noreply@aurora.local` |
 | `WEB_APP_URL`           | нет         | база ссылки `/reset-password?token=...` в письме    |
 | `PASSWORD_RESET_TTL_MINUTES` | нет    | срок жизни токена, по умолчанию `30` (1–1440)       |
+| `QR_LOGIN_TTL_SECONDS`  | нет         | срок жизни кода входа по QR, по умолчанию `120`      |
 
 `ConfigModule` и CLI-миграции ищут `.env` сначала в корне репозитория, затем в
 `apps/api/.env`. Валидатор не даст стартовать без `DATABASE_URL` и `JWT_SECRET`.
@@ -121,15 +128,20 @@ pnpm --filter @messenger/api smoke   # API должен быть запущен
 
 | Метод    | Путь                             | Назначение                                            |
 | -------- | -------------------------------- | ----------------------------------------------------- |
-| `POST`   | `/auth/register`                 | регистрация, сразу добавляет в `general`              |
-| `POST`   | `/auth/login`                    | логин, возвращает JWT и профиль                       |
+| `POST`   | `/auth/register`                 | регистрация (username + обязательный email), `general`|
+| `POST`   | `/auth/login`                    | логин по username или email, JWT и профиль            |
 | `POST`   | `/auth/forgot-password`          | письмо со ссылкой; ответ всегда `204`                 |
 | `POST`   | `/auth/reset-password`           | сменить пароль по токену из письма                    |
+| `POST`   | `/auth/qr/create`                | браузер запрашивает код для QR-входа (без токена)     |
+| `GET`    | `/auth/qr/status`                | опрос статуса: pending/expired/confirmed (+токен)     |
+| `POST`   | `/auth/qr/approve`               | телефон (под JWT) подтверждает вход по коду           |
 | `GET`    | `/health`                        | живость API, без токена и БД                          |
 | `GET`    | `/users?q=`                      | поиск людей (от 2 символов), только `id` и `username` |
 | `PATCH`  | `/users/me/phone`                | задать телефон, в БД только sha256                    |
 | `PATCH`  | `/users/me/email`                | привязать/сменить email (для восстановления)          |
 | `POST`   | `/users/contacts`                | импорт телефонной книги по хэшам, 10 запросов/мин     |
+| `GET`    | `/contacts`                      | мои контакты (сохранённые за аккаунтом), `id`+`username`|
+| `POST`   | `/contacts`                      | синхронизировать контакты по `userIds`, идемпотентно  |
 | `GET`    | `/rooms`                         | список чатов с `peer` и `lastMessage`                 |
 | `POST`   | `/rooms/direct`                  | личка по username, повторный вызов идемпотентен       |
 | `GET`    | `/rooms/:id`                     | один чат                                              |
@@ -242,10 +254,17 @@ FCM логируются, мёртвые токены (404/UNREGISTERED) уда�
 - `forgot-password` и `reset-password` ограничены 10 запросами в минуту с IP;
 - email можно привязать и старому аккаунту: `PATCH /users/me/email` под JWT,
   чужой адрес → `409`;
-- без `MAIL_WEBHOOK_URL` API стартует и отвечает как обычно, письмо не уходит,
-  в лог пишется одна строка. CI и smoke почту не требуют.
+- без настроенного транспорта (SMTP или `MAIL_WEBHOOK_URL`) API стартует и
+  отвечает как обычно, письмо не уходит, в лог пишется одна строка. CI и smoke
+  почту не требуют.
 
-Почтовый шлюз получает `POST` с JSON:
+Транспорт выбирается по приоритету:
+
+1. **SMTP** — если заданы `MAIL_HOST`, `MAIL_USER`, `MAIL_PASS` (плюс
+   необязательные `MAIL_PORT`, `MAIL_SECURE`). Подходит любой провайдер:
+   Яндекс, Gmail (пароль приложения), Resend, SendGrid и т.п. Для реальной
+   доставки `MAIL_FROM` должен быть существующим ящиком того же провайдера.
+2. **HTTP-шлюз** — если задан `MAIL_WEBHOOK_URL`. Он получает `POST` с JSON:
 
 ```json
 {
@@ -258,8 +277,46 @@ FCM логируются, мёртвые токены (404/UNREGISTERED) уда�
 ```
 
 Если задан `MAIL_WEBHOOK_TOKEN`, добавляется заголовок
-`Authorization: Bearer <token>`. Ошибка шлюза логируется, но не превращает
+`Authorization: Bearer <token>`. Ошибка транспорта логируется, но не превращает
 запрос восстановления в `500` и не раскрывает существование аккаунта.
+
+## Вход по QR-коду (телефон → веб)
+
+Таблица `qr_login_challenges` (миграция `1796256000000-AddQrLogin`) хранит
+только sha256 от кода и секрета:
+
+| Колонка      | Тип                    | Смысл                                        |
+| ------------ | ---------------------- | -------------------------------------------- |
+| `id`         | `uuid` PK              | идентификатор запроса                        |
+| `codeHash`   | `char(64)` UNIQUE      | sha256 кода (код рисуется в QR)              |
+| `secretHash` | `char(64)`             | sha256 секрета (остаётся у браузера)         |
+| `userId`     | `uuid` FK → `users.id` | кто подтвердил вход, `ON DELETE CASCADE`     |
+| `approvedAt` | `timestamptz` NULL     | когда телефон подтвердил                     |
+| `usedAt`     | `timestamptz` NULL     | когда браузер забрал токен (одноразовость)   |
+| `expiresAt`  | `timestamptz`          | когда код перестаёт работать                 |
+| `createdAt`  | `timestamptz`          | когда создан запрос                          |
+
+Сценарий:
+
+1. Браузер (ещё без входа) вызывает `POST /auth/qr/create` → `201` с `code`,
+   `secret` и `expiresAt`. В QR кладётся только `code` (`messenger://qr-login?code=...`);
+   `secret` остаётся в памяти браузера.
+2. Телефон, уже авторизованный, сканирует QR и вызывает
+   `POST /auth/qr/approve { code }` под JWT → `204`. Повторное сканирование
+   идемпотентно: владельцем остаётся тот, кто подтвердил первым.
+3. Браузер опрашивает `GET /auth/qr/status?code=&secret=`. Ответ —
+   `{ status: 'pending' }`, `{ status: 'expired' }` или
+   `{ status: 'confirmed', accessToken, user }`. Токен выдаётся ровно один раз,
+   после чего код становится `expired`.
+4. Подтвердить вход может только авторизованный пользователь: `approve`
+   защищён `JwtAuthGuard`.
+
+Правила безопасности:
+
+- в БД только sha256; сама картинка QR не даёт забрать токен без `secret`;
+- код одноразовый, TTL по умолчанию 120 секунд (`QR_LOGIN_TTL_SECONDS`);
+- просроченные записи вычищаются при создании нового запроса;
+- чужой/подделанный `secret` неотличим от истёкшего кода (`expired`).
 
 ## Присутствие (presence)
 
@@ -291,6 +348,25 @@ export interface ChatPresencePayload {
 5. События уходят только в сокет-комнату, вход в которую проверен по членству.
    При `room:deleted` состояние комнаты и таймеры очищаются.
 
+Клиенты (`apps/web`, `apps/mobile`) слушают `presence:update` в общем
+`PresenceProvider` и показывают зелёный индикатор «в сети» на аватаре
+собеседника в списке чатов и в шапке лички.
+
+## Контакты аккаунта
+
+Телефонная книга есть только у телефона, поэтому найденные по хэшам люди
+сохраняются за аккаунтом (`user_contacts`, миграция
+`1796256001000-AddUserContacts`) и видны на всех устройствах, включая веб:
+
+| Метод  | Путь         | Назначение                                              |
+| ------ | ------------ | ------------------------------------------------------- |
+| `GET`  | `/contacts`  | список контактов, только `id` и `username`              |
+| `POST` | `/contacts`  | `{ userIds }` — идемпотентно сохранить/домержить контакты|
+
+Составной первичный ключ `(ownerId, contactId)` не даёт дублей; вставка идёт
+через `ON CONFLICT DO NOTHING`. Себя и несуществующих пользователей сервер
+молча пропускает; наружу отдаются только `id` и `username`.
+
 ## CI
 
 `.github/workflows/ci.yml` запускается на push в `main` и `feat/**`, а также
@@ -303,7 +379,7 @@ export interface ChatPresencePayload {
 5. `pnpm lint`;
 6. `pnpm build`;
 7. `pnpm --filter @messenger/shared test`;
-8. `pnpm --filter @messenger/api test` — тесты push-токенов и восстановления пароля;
+8. `pnpm --filter @messenger/api test` — тесты auth, push-токенов, сброса пароля и QR-входа;
 9. `pnpm --filter @messenger/api migration:run` на чистой PostgreSQL 16;
 10. запуск API, ожидание `/health` до 30 секунд и `smoke`;
 11. при падении печатается лог API.

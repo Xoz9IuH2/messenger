@@ -1,5 +1,6 @@
 import { Injectable, Logger, type OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import nodemailer, { type Transporter } from 'nodemailer';
 
 export interface MailSendResult {
   sent: boolean;
@@ -7,52 +8,99 @@ export interface MailSendResult {
   reason?: 'not-configured' | 'delivery-error';
 }
 
-interface MailConfig {
-  webhookUrl: string;
-  webhookToken: string | null;
+interface MailMessage {
   from: string;
-  appUrl: string | null;
+  to: string;
+  subject: string;
+  text: string;
+  html: string;
 }
 
+interface SmtpConfig {
+  host: string;
+  port: number;
+  secure: boolean;
+  user: string;
+  pass: string;
+}
+
+interface WebhookConfig {
+  url: string;
+  token: string | null;
+}
+
+type Transport =
+  | { kind: 'smtp'; smtp: SmtpConfig; transporter: Transporter }
+  | { kind: 'webhook'; webhook: WebhookConfig };
+
 /**
- * Отправка писем через внешний HTTP-шлюз.
+ * Отправка писем.
  *
- * Почему не SMTP-библиотека: проект уже живёт без тяжёлых зависимостей
- * (FCM отправляется через fetch), а на VPS почтовый шлюз можно поставить
- * отдельно. Контракт простой: POST JSON `{ from, to, subject, text, html }`.
+ * Транспорт выбирается по приоритету:
+ *   1. SMTP (nodemailer) — если заданы MAIL_HOST, MAIL_USER и MAIL_PASS;
+ *   2. HTTP-шлюз — если задан MAIL_WEBHOOK_URL:
+ *      POST JSON `{ from, to, subject, text, html }`;
+ *   3. иначе почта выключена.
  *
- * Правило то же, что у push: без настроенного шлюза API поднимается и
- * работает, письмо не отправляется, в лог пишется одна строка. Ошибка
- * доставки не должна превращать запрос восстановления в 500 — иначе
- * существование аккаунта начнёт угадываться по коду ответа.
+ * Почему два варианта: SMTP — универсальный путь для реальной доставки
+ * (Яндекс/Gmail/Resend/SendGrid — все умеют SMTP), а HTTP-шлюз оставлен для
+ * деплоя, где рядом живёт отдельный SMTP-мост. Правило то же, что у push:
+ * без настроенного транспорта API поднимается и работает, письмо не уходит,
+ * в лог пишется одна строка. Ошибка доставки не должна превращать запрос
+ * восстановления в 500 — иначе существование аккаунта начнёт угадываться
+ * по коду ответа.
  */
 @Injectable()
 export class EmailService implements OnModuleInit {
   private readonly logger = new Logger(EmailService.name);
-  private readonly mail: MailConfig | null;
+  private readonly transport: Transport | null;
+  private readonly from: string;
+  private readonly appUrl: string | null;
 
   constructor(config: ConfigService) {
-    this.mail = readMailConfig(config);
+    this.from = config.get<string>('MAIL_FROM')?.trim() || 'noreply@aurora.local';
+    this.appUrl = config.get<string>('WEB_APP_URL')?.trim() || null;
+
+    const smtp = readSmtpConfig(config);
+    if (smtp) {
+      this.transport = {
+        kind: 'smtp',
+        smtp,
+        transporter: nodemailer.createTransport({
+          host: smtp.host,
+          port: smtp.port,
+          secure: smtp.secure,
+          auth: { user: smtp.user, pass: smtp.pass },
+        }),
+      };
+    } else {
+      const webhook = readWebhookConfig(config);
+      this.transport = webhook ? { kind: 'webhook', webhook } : null;
+    }
   }
 
   onModuleInit(): void {
-    if (this.mail) {
-      this.logger.log('Почта включена: письма уходят через HTTP-шлюз');
-    } else {
+    if (!this.transport) {
       this.logger.log(
-        'MAIL_WEBHOOK_URL не задан: восстановление пароля работает, но письма не отправляются',
+        'Почта не настроена (нет SMTP и нет MAIL_WEBHOOK_URL): восстановление пароля работает, но письма не отправляются',
       );
+    } else if (this.transport.kind === 'smtp') {
+      this.logger.log(
+        `Почта включена: письма уходят через SMTP ${this.transport.smtp.host}:${this.transport.smtp.port}`,
+      );
+    } else {
+      this.logger.log('Почта включена: письма уходят через HTTP-шлюз');
     }
   }
 
   get enabled(): boolean {
-    return this.mail !== null;
+    return this.transport !== null;
   }
 
   /**
    * Письмо со ссылкой на сброс пароля. Возвращает результат, но никогда
    * не бросает исключение наружу: запрос восстановления должен отвечать
-   * одинаково независимо от состояния почтового шлюза.
+   * одинаково независимо от состояния почтового транспорта.
    */
   async sendPasswordReset(
     to: string,
@@ -60,12 +108,12 @@ export class EmailService implements OnModuleInit {
     token: string,
     ttlMinutes: number,
   ): Promise<MailSendResult> {
-    if (!this.mail) {
+    if (!this.transport) {
       return { sent: false, skipped: true, reason: 'not-configured' };
     }
 
-    const link = this.mail.appUrl
-      ? `${this.mail.appUrl.replace(/\/+$/, '')}/reset-password?token=${encodeURIComponent(token)}`
+    const link = this.appUrl
+      ? `${this.appUrl.replace(/\/+$/, '')}/reset-password?token=${encodeURIComponent(token)}`
       : null;
     const lines = [
       `Здравствуйте, ${username}!`,
@@ -89,7 +137,7 @@ export class EmailService implements OnModuleInit {
     ].join('');
 
     return this.send({
-      from: this.mail.from,
+      from: this.from,
       to,
       subject: 'Aurora: восстановление пароля',
       text,
@@ -97,24 +145,31 @@ export class EmailService implements OnModuleInit {
     });
   }
 
-  private async send(message: {
-    from: string;
-    to: string;
-    subject: string;
-    text: string;
-    html: string;
-  }): Promise<MailSendResult> {
-    const mail = this.mail;
-    if (!mail) {
+  private async send(message: MailMessage): Promise<MailSendResult> {
+    const transport = this.transport;
+    if (!transport) {
       return { sent: false, skipped: true, reason: 'not-configured' };
     }
 
     try {
-      const response = await fetch(mail.webhookUrl, {
+      if (transport.kind === 'smtp') {
+        await transport.transporter.sendMail({
+          from: message.from,
+          to: message.to,
+          subject: message.subject,
+          text: message.text,
+          html: message.html,
+        });
+        return { sent: true, skipped: false };
+      }
+
+      const response = await fetch(transport.webhook.url, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          ...(mail.webhookToken ? { Authorization: `Bearer ${mail.webhookToken}` } : {}),
+          ...(transport.webhook.token
+            ? { Authorization: `Bearer ${transport.webhook.token}` }
+            : {}),
         },
         body: JSON.stringify(message),
         // Шлюз не должен подвешивать запрос восстановления: 10 секунд и хватит.
@@ -133,17 +188,37 @@ export class EmailService implements OnModuleInit {
   }
 }
 
-function readMailConfig(config: ConfigService): MailConfig | null {
-  const webhookUrl = config.get<string>('MAIL_WEBHOOK_URL')?.trim();
-  if (!webhookUrl) {
+function readSmtpConfig(config: ConfigService): SmtpConfig | null {
+  const host = config.get<string>('MAIL_HOST')?.trim();
+  const user = config.get<string>('MAIL_USER')?.trim();
+  const pass = config.get<string>('MAIL_PASS')?.trim();
+  // SMTP считается настроенным только целиком: хост и учётные данные.
+  // Иначе (например, задан один MAIL_HOST) откатываемся на HTTP-шлюз.
+  if (!host || !user || !pass) {
     return null;
   }
+
+  const portRaw = config.get<string>('MAIL_PORT')?.trim();
+  const port = portRaw ? Number(portRaw) : 465;
+  const secureRaw = config.get<string>('MAIL_SECURE')?.trim().toLowerCase();
+  // По умолчанию secure=true на 465 (implicit TLS) и false на 587 (STARTTLS).
+  const secure = secureRaw ? secureRaw === 'true' : port === 465;
+
   return {
-    webhookUrl,
-    webhookToken: config.get<string>('MAIL_WEBHOOK_TOKEN')?.trim() || null,
-    from: config.get<string>('MAIL_FROM')?.trim() || 'noreply@aurora.local',
-    appUrl: config.get<string>('WEB_APP_URL')?.trim() || null,
+    host,
+    port: Number.isFinite(port) ? port : 465,
+    secure,
+    user,
+    pass,
   };
+}
+
+function readWebhookConfig(config: ConfigService): WebhookConfig | null {
+  const url = config.get<string>('MAIL_WEBHOOK_URL')?.trim();
+  if (!url) {
+    return null;
+  }
+  return { url, token: config.get<string>('MAIL_WEBHOOK_TOKEN')?.trim() || null };
 }
 
 function describeError(error: unknown): string {

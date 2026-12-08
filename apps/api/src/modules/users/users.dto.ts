@@ -6,6 +6,7 @@ import {
   IsArray,
   IsEmail,
   IsString,
+  IsUUID,
   Matches,
   MaxLength,
   MinLength,
@@ -77,4 +78,17 @@ export class ContactsDto {
     message: 'hashes: каждый элемент — sha256 в hex (64 символа)',
   })
   hashes!: string[];
+}
+
+/**
+ * POST /contacts — сохранить найденных людей за аккаунтом.
+ * Список id идемпотентно мержится: повторная отправка не создаёт дублей.
+ */
+export class SyncContactsDto {
+  @IsArray({ message: 'userIds должен быть массивом' })
+  @ArrayMaxSize(Limits.contactsSyncMax, {
+    message: `За один раз можно сохранить не больше ${Limits.contactsSyncMax} контактов`,
+  })
+  @IsUUID(undefined, { each: true, message: 'userIds: каждый элемент — uuid' })
+  userIds!: string[];
 }

@@ -15,6 +15,15 @@ export function stripAt(value: string): string {
   return value.trim().replace(/^@+/, '');
 }
 
+/**
+ * Клиентская проверка email: непустые части до и после «@» и домен с точкой.
+ * Сервер проверяет строже (@IsEmail); здесь — чтобы не гонять заведомо
+ * неверное значение и дать понятную ошибку до запроса.
+ */
+export function isValidEmail(value: string): boolean {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
+}
+
 /** Инициалы для аватара: "john_doe" → "JD", "alice" → "AL", "" → "?". */
 export function toInitials(source: string): string {
   const parts = source.split(/[\s_.@-]+/).filter(Boolean);

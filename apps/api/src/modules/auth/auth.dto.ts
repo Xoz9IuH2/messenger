@@ -1,7 +1,6 @@
 import { Transform } from 'class-transformer';
 import {
   IsEmail,
-  IsOptional,
   IsString,
   Length,
   MaxLength,
@@ -13,15 +12,6 @@ import { Limits } from '@messenger/shared';
 /** Обрезает пробелы по краям до того, как начнётся валидация. */
 export const trimString = ({ value }: { value: unknown }): unknown =>
   typeof value === 'string' ? value.trim() : value;
-
-/** Пустую строку считаем «email не передан», чтобы не ломать старых клиентов. */
-const trimOptionalString = ({ value }: { value: unknown }): unknown => {
-  if (typeof value !== 'string') {
-    return value;
-  }
-  const trimmed = value.trim();
-  return trimmed === '' ? undefined : trimmed;
-};
 
 export class RegisterDto {
   @Transform(trimString)
@@ -44,24 +34,28 @@ export class RegisterDto {
   password!: string;
 
   /**
-   * Email необязателен: старые клиенты регистрируются только по username.
-   * Привязать почту позже можно через PATCH /users/me/email.
+   * Email обязателен: без него не работает восстановление пароля.
+   * Пустое значение или неверный формат — 400.
    */
-  @Transform(trimOptionalString)
-  @IsOptional()
+  @Transform(trimString)
   @IsString({ message: 'email должен быть строкой' })
   @IsEmail({}, { message: 'Некорректный email' })
   @MaxLength(Limits.emailMax, {
     message: `email должен быть не длиннее ${Limits.emailMax} символов`,
   })
-  email?: string;
+  email!: string;
 }
 
 export class LoginDto {
+  /**
+   * Идентификатор входа: имя пользователя или email. Поле исторически
+   * называется username, но принимает и почту — сервер сам определит, что это.
+   * Верхняя граница — emailMax, чтобы прошёл адрес целиком.
+   */
   @Transform(trimString)
   @IsString({ message: 'username должен быть строкой' })
-  @Length(Limits.usernameMin, Limits.usernameMax, {
-    message: `username должен быть от ${Limits.usernameMin} до ${Limits.usernameMax} символов`,
+  @Length(Limits.usernameMin, Limits.emailMax, {
+    message: `username должен быть от ${Limits.usernameMin} до ${Limits.emailMax} символов`,
   })
   username!: string;
 
@@ -104,4 +98,26 @@ export class ResetPasswordDto {
     message: `password должен быть максимум ${Limits.passwordMax} символов`,
   })
   password!: string;
+}
+
+/** POST /auth/qr/approve — телефон подтверждает вход по коду из QR. */
+export class QrApproveDto {
+  @Transform(trimString)
+  @IsString({ message: 'code должен быть строкой' })
+  @Length(16, 128, { message: 'code неверной длины' })
+  @Matches(/^[A-Za-z0-9_-]+$/, { message: 'code: недопустимые символы' })
+  code!: string;
+}
+
+/** GET /auth/qr/status — параметры опроса статуса браузером. */
+export class QrStatusQueryDto {
+  @Transform(trimString)
+  @IsString({ message: 'code должен быть строкой' })
+  @Length(16, 128, { message: 'code неверной длины' })
+  code!: string;
+
+  @Transform(trimString)
+  @IsString({ message: 'secret должен быть строкой' })
+  @Length(16, 128, { message: 'secret неверной длины' })
+  secret!: string;
 }

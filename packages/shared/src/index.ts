@@ -28,6 +28,14 @@ export interface AuthCredentials {
   password: string;
 }
 
+/**
+ * Регистрация: имя пользователя, пароль и обязательный email.
+ * Почта нужна для восстановления доступа, поэтому её требуем наравне с именем.
+ */
+export interface RegisterRequest extends AuthCredentials {
+  email: string;
+}
+
 // --- Сообщение ---
 export interface Message {
   id: string;
@@ -199,6 +207,8 @@ export const Limits = {
   contactsSyncMax: 1000,
   /** Email: максимум по RFC — 64 символа локальной части + домен. */
   emailMax: 254,
+  /** Вход по QR: сколько секунд действует код. */
+  qrLoginTtlSeconds: 120,
 } as const;
 
 // --- Восстановление доступа по email ---
@@ -217,6 +227,39 @@ export interface ResetPasswordRequest {
 /** Привязка/смена email текущего пользователя (только под JWT). */
 export interface SetEmailRequest {
   email: string;
+}
+
+// --- Вход по QR-коду (связка «телефон → веб») ---
+
+/** Статус запроса на вход по QR. */
+export const QrLoginStatus = {
+  Pending: 'pending',
+  Confirmed: 'confirmed',
+  Expired: 'expired',
+} as const;
+
+export type QrLoginStatus = (typeof QrLoginStatus)[keyof typeof QrLoginStatus];
+
+/** Схема deep-link, которую рисуем в QR и читаем сканером телефона. */
+export const QR_LOGIN_DEEP_LINK_PREFIX = 'messenger://qr-login?code=';
+
+/** POST /auth/qr/create — браузер создаёт запрос. `secret` остаётся у браузера. */
+export interface QrLoginStartResponse {
+  code: string;
+  secret: string;
+  /** ISO-строка: когда QR перестанет действовать. */
+  expiresAt: string;
+}
+
+/** GET /auth/qr/status?code=&secret= — ответ браузеру при опросе. */
+export type QrLoginStatusResponse =
+  | { status: 'pending' }
+  | { status: 'expired' }
+  | { status: 'confirmed'; accessToken: string; user: User };
+
+/** POST /auth/qr/approve { code } — телефон (под JWT) подтверждает вход. */
+export interface QrLoginApproveRequest {
+  code: string;
 }
 
 // --- Ответы API ---

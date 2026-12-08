@@ -1,22 +1,41 @@
 import {
   Body,
   Controller,
+  Get,
   HttpCode,
   HttpStatus,
   Post,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
-import type { LoginResponse, User as SharedUser } from '@messenger/shared';
-import { ForgotPasswordDto, LoginDto, RegisterDto, ResetPasswordDto } from './auth.dto.js';
+import type {
+  AuthUser,
+  LoginResponse,
+  QrLoginStartResponse,
+  QrLoginStatusResponse,
+  User as SharedUser,
+} from '@messenger/shared';
+import { CurrentUser } from '../../common/auth/current-user.decorator.js';
+import { JwtAuthGuard } from '../../common/auth/jwt-auth.guard.js';
+import {
+  ForgotPasswordDto,
+  LoginDto,
+  QrApproveDto,
+  QrStatusQueryDto,
+  RegisterDto,
+  ResetPasswordDto,
+} from './auth.dto.js';
 import { AuthService } from './auth.service.js';
 import { PasswordResetService } from './password-reset.service.js';
+import { QrLoginService } from './qr-login.service.js';
 
 @Controller('auth')
 export class AuthController {
   constructor(
     private readonly authService: AuthService,
     private readonly passwordReset: PasswordResetService,
+    private readonly qrLogin: QrLoginService,
   ) {}
 
   @Post('register')
@@ -59,5 +78,40 @@ export class AuthController {
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
   async resetPassword(@Body() body: ResetPasswordDto): Promise<void> {
     await this.passwordReset.reset(body.token, body.password);
+  }
+
+  // --- Вход по QR-коду: браузер создаёт запрос, телефон подтверждает ---
+
+  /**
+   * POST /auth/qr/create — браузер просит код для QR.
+   * Возвращает `code` (рисуется в QR) и `secret` (остаётся у браузера).
+   */
+  @Post('qr/create')
+  @HttpCode(HttpStatus.CREATED)
+  @UseGuards(ThrottlerGuard)
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  createQr(): Promise<QrLoginStartResponse> {
+    return this.qrLogin.create();
+  }
+
+  /**
+   * GET /auth/qr/status?code=&secret= — опрос статуса браузером.
+   * При подтверждении возвращает токен ровно один раз.
+   * Не троттлим: браузер опрашивает раз в пару секунд.
+   */
+  @Get('qr/status')
+  statusQr(@Query() query: QrStatusQueryDto): Promise<QrLoginStatusResponse> {
+    return this.qrLogin.status(query.code, query.secret);
+  }
+
+  /** POST /auth/qr/approve { code } — телефон (под JWT) подтверждает вход. */
+  @Post('qr/approve')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @UseGuards(JwtAuthGuard)
+  async approveQr(
+    @Body() body: QrApproveDto,
+    @CurrentUser() user: AuthUser,
+  ): Promise<void> {
+    await this.qrLogin.approve(body.code, user.id);
   }
 }
