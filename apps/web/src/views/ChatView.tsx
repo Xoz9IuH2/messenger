@@ -5,6 +5,7 @@ import { useChats } from '../lib/chats-context';
 import { usePresence } from '../lib/presence-context';
 import { useChatMessages, type UiMessage } from '../hooks/useChats';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import { GroupInfoDialog } from '../components/GroupInfoDialog';
 import { formatTime, toInitials } from '../lib/format';
 
 function roomLabel(room: {
@@ -13,6 +14,7 @@ function roomLabel(room: {
   peer: { username: string } | null;
 }): string {
   if (room.type === RoomType.General) return room.name ?? 'general';
+  if (room.type === RoomType.Group) return room.name ?? 'Группа';
   return room.peer?.username ?? 'Личка';
 }
 
@@ -21,7 +23,7 @@ const TOP_THRESHOLD = 48;
 
 export function ChatView() {
   const { user } = useAuth();
-  const { activeRoom } = useChats();
+  const { activeRoom, reload: reloadChats, setActiveRoom } = useChats();
   const { isOnline } = usePresence();
   const {
     messages,
@@ -38,6 +40,7 @@ export function ChatView() {
   const [text, setText] = useState('');
   const [pendingDelete, setPendingDelete] = useState<UiMessage | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [groupOpen, setGroupOpen] = useState(false);
   const [atBottom, setAtBottom] = useState(true);
   const [unread, setUnread] = useState(0);
   const listRef = useRef<HTMLDivElement | null>(null);
@@ -86,6 +89,7 @@ export function ChatView() {
 
   const label = roomLabel(activeRoom);
   const isPrivate = activeRoom.type === RoomType.Private;
+  const isGroup = activeRoom.type === RoomType.Group;
   const peerOnline = isPrivate
     ? isOnline(activeRoom.id, activeRoom.peer?.id)
     : false;
@@ -150,9 +154,23 @@ export function ChatView() {
               ? peerOnline
                 ? 'в сети'
                 : 'не в сети'
-              : 'общий чат'}
+              : isGroup
+                ? 'групповой чат'
+                : 'общий чат'}
           </p>
         </div>
+        {isGroup ? (
+          <div className="chat-header-actions">
+            <button
+              type="button"
+              title="Участники группы"
+              aria-label="Участники группы"
+              onClick={() => setGroupOpen(true)}
+            >
+              <i className="fas fa-users" />
+            </button>
+          </div>
+        ) : null}
       </div>
 
       <div className="chat-messages" ref={listRef} onScroll={handleScroll}>
@@ -310,6 +328,19 @@ export function ChatView() {
           if (!deleting) setPendingDelete(null);
         }}
       />
+
+      {isGroup ? (
+        <GroupInfoDialog
+          open={groupOpen}
+          room={activeRoom}
+          onClose={() => setGroupOpen(false)}
+          onChanged={() => void reloadChats(activeRoom.id)}
+          onLeft={() => {
+            setGroupOpen(false);
+            setActiveRoom(null);
+          }}
+        />
+      ) : null}
     </div>
   );
 }

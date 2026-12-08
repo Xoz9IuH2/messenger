@@ -4,11 +4,21 @@ import { useChats } from '../lib/chats-context';
 import { usePresence } from '../lib/presence-context';
 import { apiRequest } from '../lib/api';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import { CreateGroupDialog } from '../components/CreateGroupDialog';
 import { formatPreviewTime, toInitials } from '../lib/format';
 
 function roomLabel(room: Room): string {
   if (room.type === RoomType.General) return room.name ?? 'general';
+  if (room.type === RoomType.Group) return room.name ?? 'Группа';
   return room.peer?.username ?? 'Личка';
+}
+
+/** Текст подтверждения удаления: у лички и группы он разный. */
+function deleteMessage(room: Room): string {
+  if (room.type === RoomType.Group) {
+    return `Группа «${room.name ?? 'без названия'}» будет удалена у всех участников.`;
+  }
+  return `Переписка с @${room.peer?.username ?? 'пользователем'} будет удалена у обоих участников.`;
 }
 
 export function ChatsListView() {
@@ -19,6 +29,7 @@ export function ChatsListView() {
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [retrying, setRetrying] = useState(false);
+  const [groupOpen, setGroupOpen] = useState(false);
 
   async function retry() {
     setRetrying(true);
@@ -27,6 +38,12 @@ export function ChatsListView() {
     } finally {
       setRetrying(false);
     }
+  }
+
+  async function onGroupCreated(room: Room) {
+    setGroupOpen(false);
+    await reload(room.id);
+    setActiveRoom(room);
   }
 
   const filtered = useMemo(() => {
@@ -62,8 +79,20 @@ export function ChatsListView() {
   return (
     <>
       <div className="content-header">
-        <h2>Чаты</h2>
-        <p>{rooms.length} диалогов</p>
+        <div className="content-header-top">
+          <div>
+            <h2>Чаты</h2>
+            <p>{rooms.length} диалогов</p>
+          </div>
+          <button
+            type="button"
+            className="new-group-btn"
+            onClick={() => setGroupOpen(true)}
+          >
+            <i className="fas fa-users" />
+            <span>Группа</span>
+          </button>
+        </div>
         <div className="search-input">
           <i className="fas fa-search" />
           <input
@@ -126,7 +155,7 @@ export function ChatsListView() {
                     {room.unreadCount > 99 ? '99+' : room.unreadCount}
                   </span>
                 ) : null}
-                {!isGeneral ? (
+                {room.type === RoomType.Private ? (
                   <button
                     type="button"
                     className="list-delete"
@@ -149,11 +178,7 @@ export function ChatsListView() {
       <ConfirmDialog
         open={!!pendingDelete}
         title="Удалить чат?"
-        message={
-          pendingDelete
-            ? `Переписка с @${pendingDelete.peer?.username ?? 'пользователем'} будет удалена у обоих участников.`
-            : ''
-        }
+        message={pendingDelete ? deleteMessage(pendingDelete) : ''}
         confirmLabel="Удалить"
         cancelLabel="Отмена"
         destructive
@@ -164,6 +189,12 @@ export function ChatsListView() {
           setPendingDelete(null);
           setDeleteError(null);
         }}
+      />
+
+      <CreateGroupDialog
+        open={groupOpen}
+        onClose={() => setGroupOpen(false)}
+        onCreated={(room) => void onGroupCreated(room)}
       />
 
       {deleteError ? (

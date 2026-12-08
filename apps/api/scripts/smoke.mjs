@@ -619,6 +619,96 @@ check('POST /rooms/:id/read без токена -> 401', markReadNoAuth.status =
 const markReadStranger = await api('POST', `/rooms/${directId}/read`, undefined, carol.token);
 check('отметить чужой чат прочитанным нельзя (403)', markReadStranger.status === 403, `код ${markReadStranger.status}`);
 
+// --- Групповые чаты ---
+const noAuthGroup = await api('POST', '/rooms/group', { name: 'x', memberUsernames: [] });
+check('создание группы без токена -> 401', noAuthGroup.status === 401, `код ${noAuthGroup.status}`);
+
+const badGroup = await api('POST', '/rooms/group', { name: '   ', memberUsernames: [] }, alice.token);
+check('группа с пустым названием -> 400', badGroup.status === 400, `код ${badGroup.status}`);
+
+const groupName = `Группа ${RUN}`;
+const group = await api(
+  'POST',
+  '/rooms/group',
+  { name: groupName, memberUsernames: ['bob', 'dave', 'nosuchuser'] },
+  alice.token,
+);
+check('группа создана -> 201', group.status === 201, `код ${group.status}`);
+check('тип группы = group', group.body?.type === 'group', `type=${group.body?.type}`);
+check('название группы сохранено', group.body?.name === groupName, `name=${group.body?.name}`);
+check('у группы нет peer', group.body?.peer === null, `peer=${JSON.stringify(group.body?.peer)}`);
+const groupId = group.body?.id;
+
+const groupMembers = await api('GET', `/rooms/${groupId}/members`, undefined, alice.token);
+const memberNames = Array.isArray(groupMembers.body)
+  ? groupMembers.body.map((m) => m.username?.toLowerCase())
+  : [];
+check(
+  'в группе 3 участника (alice, bob, dave)',
+  groupMembers.status === 200 && groupMembers.body.length === 3,
+  `код ${groupMembers.status}, всего ${memberNames.length}: ${memberNames.join(',')}`,
+);
+check('несуществующий username молча пропущен', !memberNames.includes('nosuchuser'));
+check(
+  'владелец группы — alice',
+  groupMembers.body.find((m) => m.username?.toLowerCase() === 'alice')?.role === 'owner',
+);
+
+const bobRoomsGroup = await api('GET', '/rooms', undefined, bob.token);
+check(
+  'bob видит группу в списке',
+  Array.isArray(bobRoomsGroup.body) && bobRoomsGroup.body.some((r) => r.id === groupId),
+);
+
+const bobAdd = await api('POST', `/rooms/${groupId}/members`, { username: 'carol' }, bob.token);
+check('не владелец не может добавлять в группу (403)', bobAdd.status === 403, `код ${bobAdd.status}`);
+
+const ownerAdd = await api('POST', `/rooms/${groupId}/members`, { username: 'carol' }, alice.token);
+check('владелец добавляет carol -> 201', ownerAdd.status === 201, `код ${ownerAdd.status}`);
+const carolRoomsGroup = await api('GET', '/rooms', undefined, carol.token);
+check(
+  'carol видит группу после добавления',
+  Array.isArray(carolRoomsGroup.body) && carolRoomsGroup.body.some((r) => r.id === groupId),
+);
+
+// Сообщение в группу через сокет: bob шлёт, alice получает.
+bobSocket.socket.emit('room:join', groupId);
+aliceSocket.socket.emit('room:join', groupId);
+const groupText = `групповое ${RUN}`;
+const waitGroup = waitForEvent(
+  aliceSocket.socket,
+  'message:new',
+  (m) => m.roomId === groupId && m.text === groupText,
+);
+bobSocket.socket.emit('message:send', { roomId: groupId, text: groupText });
+const gotGroup = await waitGroup;
+check('сообщение в группе доходит до alice', Boolean(gotGroup));
+check('автор группового сообщения — bob', gotGroup?.authorUsername?.toLowerCase() === 'bob');
+
+// Переименование: только владелец.
+const renameByMember = await api('PATCH', `/rooms/${groupId}`, { name: 'Hack' }, bob.token);
+check('переименовать группу может только владелец (403)', renameByMember.status === 403, `код ${renameByMember.status}`);
+const renamed = await api('PATCH', `/rooms/${groupId}`, { name: `Переименовано ${RUN}` }, alice.token);
+check('владелец переименовал группу -> 200', renamed.status === 200, `код ${renamed.status}`);
+check('новое имя применилось', renamed.body?.name === `Переименовано ${RUN}`);
+
+// Выход из группы: carol уходит сама.
+const carolLeave = await api('DELETE', `/rooms/${groupId}/members/${carol.user.id}`, undefined, carol.token);
+check('участник выходит из группы -> 204', carolLeave.status === 204, `код ${carolLeave.status}`);
+const carolRoomsAfterLeave = await api('GET', '/rooms', undefined, carol.token);
+check(
+  'после выхода группы нет у carol',
+  Array.isArray(carolRoomsAfterLeave.body) && !carolRoomsAfterLeave.body.some((r) => r.id === groupId),
+);
+const carolGroupAccess = await api('GET', `/rooms/${groupId}`, undefined, carol.token);
+check('вышедший не читает группу (403)', carolGroupAccess.status === 403, `код ${carolGroupAccess.status}`);
+
+// Удаление группы: только владелец.
+const groupDeleteByMember = await api('DELETE', `/rooms/${groupId}`, undefined, bob.token);
+check('удалить группу может только владелец (403)', groupDeleteByMember.status === 403, `код ${groupDeleteByMember.status}`);
+const groupDeleted = await api('DELETE', `/rooms/${groupId}`, undefined, alice.token);
+check('владелец удалил группу -> 204', groupDeleted.status === 204, `код ${groupDeleted.status}`);
+
 // --- Поиск людей ---
 const foundBob = await api('GET', '/users?q=bo', undefined, alice.token);
 const foundList = Array.isArray(foundBob.body) ? foundBob.body : [];

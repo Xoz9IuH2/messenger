@@ -20,6 +20,7 @@ import { SearchBar } from '../../components/SearchBar';
 import { FilterChips } from '../../components/FilterChips';
 import { ChatListItem } from '../../components/ChatListItem';
 import { NewDirectChatModal } from '../../components/NewDirectChatModal';
+import { NewGroupModal } from '../../components/NewGroupModal';
 import { useChats } from '../../lib/chats-context';
 import { usePresence } from '../../lib/presence-context';
 import { shadows, type ThemeColors } from '../../theme/colors';
@@ -34,6 +35,7 @@ export default function ChatsScreen() {
   const [filter, setFilter] = useState('Все');
   const [query, setQuery] = useState('');
   const [modalVisible, setModalVisible] = useState(false);
+  const [groupModalVisible, setGroupModalVisible] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const { chats, rooms, loading, error, reload } = useChats();
   const { isOnline } = usePresence();
@@ -87,6 +89,12 @@ export default function ChatsScreen() {
     router.push(`/chat/${room.id}`);
   };
 
+  const handleGroupCreated = (room: Room) => {
+    setGroupModalVisible(false);
+    void reload(true);
+    router.push(`/chat/${room.id}`);
+  };
+
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
       <View style={styles.header}>
@@ -100,13 +108,26 @@ export default function ChatsScreen() {
               : `${chats.length} чатов`}
           </Text>
         </View>
-        <Pressable hitSlop={10} onPress={() => router.push('/settings')}>
-          <Ionicons
-            name="settings-outline"
-            size={24}
-            color={colors.textPrimary}
-          />
-        </Pressable>
+        <View style={styles.headerActions}>
+          <Pressable
+            hitSlop={10}
+            onPress={() => setGroupModalVisible(true)}
+            accessibilityLabel="Новая группа"
+          >
+            <Ionicons
+              name="people-outline"
+              size={24}
+              color={colors.textPrimary}
+            />
+          </Pressable>
+          <Pressable hitSlop={10} onPress={() => router.push('/settings')}>
+            <Ionicons
+              name="settings-outline"
+              size={24}
+              color={colors.textPrimary}
+            />
+          </Pressable>
+        </View>
       </View>
 
       <View style={styles.searchWrap}>
@@ -190,6 +211,12 @@ export default function ChatsScreen() {
         onClose={() => setModalVisible(false)}
         onCreated={handleRoomCreated}
       />
+
+      <NewGroupModal
+        visible={groupModalVisible}
+        onClose={() => setGroupModalVisible(false)}
+        onCreated={handleGroupCreated}
+      />
     </SafeAreaView>
   );
 }
@@ -206,6 +233,7 @@ const stylesFor = (colors: ThemeColors) => StyleSheet.create({
   },
   title: { fontSize: 26, fontWeight: '700', color: colors.textPrimary },
   subtitle: { fontSize: 13, color: colors.textMuted, marginTop: 2 },
+  headerActions: { flexDirection: 'row', alignItems: 'center', gap: 18 },
   searchWrap: { paddingHorizontal: 20, paddingBottom: 12 },
   filtersWrap: { paddingHorizontal: 20, paddingBottom: 8 },
   list: { paddingHorizontal: 20, paddingBottom: 120 },

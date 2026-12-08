@@ -7,13 +7,19 @@ import {
   HttpStatus,
   Param,
   ParseUUIDPipe,
+  Patch,
   Post,
   UseGuards,
 } from '@nestjs/common';
 import type { AuthUser, Room, RoomMember } from '@messenger/shared';
 import { CurrentUser } from '../../common/auth/current-user.decorator.js';
 import { JwtAuthGuard } from '../../common/auth/jwt-auth.guard.js';
-import { AddRoomMemberDto, CreateDirectRoomDto } from './rooms.dto.js';
+import {
+  AddRoomMemberDto,
+  CreateDirectRoomDto,
+  CreateGroupRoomDto,
+  RenameRoomDto,
+} from './rooms.dto.js';
 import { RoomsService } from './rooms.service.js';
 
 @Controller('rooms')
@@ -36,6 +42,22 @@ export class RoomsController {
   @Post('direct')
   createDirect(@Body() body: CreateDirectRoomDto, @CurrentUser() user: AuthUser): Promise<Room> {
     return this.roomsService.createDirectRoom(user.id, body.username);
+  }
+
+  /** Групповой чат: название + сразу список участников по username. */
+  @Post('group')
+  createGroup(@Body() body: CreateGroupRoomDto, @CurrentUser() user: AuthUser): Promise<Room> {
+    return this.roomsService.createGroupRoom(user.id, body.name, body.memberUsernames);
+  }
+
+  /** Переименовать группу (только владелец). */
+  @Patch(':id')
+  rename(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: RenameRoomDto,
+    @CurrentUser() user: AuthUser,
+  ): Promise<Room> {
+    return this.roomsService.renameRoom(id, user.id, body.name);
   }
 
   /** Отметить чат прочитанным: счётчик непрочитанных обнуляется. */

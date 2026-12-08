@@ -14,6 +14,7 @@ import {
   WsEvents,
   type AuthUser,
   type RoomDeletedPayload,
+  type RoomUpdatedPayload,
   type SendMessagePayload,
   type WsError,
 } from '@messenger/shared';
@@ -24,7 +25,13 @@ import {
   type SessionsRevokedEvent,
 } from '../../common/events.js';
 import { MessagesService } from '../messages/messages.service.js';
-import { ROOM_DELETED_EVENT, RoomsService, type RoomDeletedEvent } from '../rooms/rooms.service.js';
+import {
+  ROOM_DELETED_EVENT,
+  ROOM_UPDATED_EVENT,
+  RoomsService,
+  type RoomDeletedEvent,
+  type RoomUpdatedEvent,
+} from '../rooms/rooms.service.js';
 import { UsersService } from '../users/users.service.js';
 import { PresenceService } from './presence.service.js';
 
@@ -198,6 +205,23 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     const payload = { roomId: event.roomId } satisfies RoomDeletedPayload;
     this.server.to(event.roomId).emit(WsEvents.RoomDeleted, payload);
     this.logger.log(`Комната удалена: ${event.roomId}`);
+  }
+
+  /**
+   * Состав или название чата изменились. Шлём в личную комнату каждого
+   * затронутого пользователя: добавленный участник ещё не в сокет-комнате
+   * чата, поэтому по roomId его не достать. Клиент по этому сигналу перечитает
+   * `/rooms` и войдёт в новую комнату.
+   */
+  @OnEvent(ROOM_UPDATED_EVENT)
+  handleRoomUpdated(event: RoomUpdatedEvent): void {
+    const payload = { roomId: event.roomId } satisfies RoomUpdatedPayload;
+    for (const userId of event.userIds) {
+      this.server.to(userRoom(userId)).emit(WsEvents.RoomUpdated, payload);
+    }
+    this.logger.log(
+      `Комната обновилась: ${event.roomId} -> ${event.userIds.length} чел.`,
+    );
   }
 
   /**

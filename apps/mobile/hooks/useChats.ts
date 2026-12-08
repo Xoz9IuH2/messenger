@@ -237,12 +237,20 @@ export function useChats(): ChatState {
         setChats((prev) => prev.filter((c) => c.id !== payload.roomId));
       };
 
+      // Меня добавили в группу или переименовали чат: перечитываем список,
+      // чтобы чат появился и мы вошли в его сокет-комнату.
+      const handleUpdated = () => {
+        load(true);
+      };
+
       socket.on(WsEvents.MessageNew, handler);
       socket.on(WsEvents.RoomDeleted, handleDeleted);
+      socket.on(WsEvents.RoomUpdated, handleUpdated);
 
       detach = () => {
         socket.off(WsEvents.MessageNew, handler);
         socket.off(WsEvents.RoomDeleted, handleDeleted);
+        socket.off(WsEvents.RoomUpdated, handleUpdated);
         detach = null;
       };
     };

@@ -49,10 +49,14 @@ export interface Message {
 
 // --- Комната / чат ---
 
-/** `general` — общая комната, `private` — личка (диалог один на один). Их не смешиваем. */
+/**
+ * `general` — общая комната, `private` — личка (диалог один на один),
+ * `group` — групповой чат (название + произвольный набор участников).
+ */
 export const RoomType = {
   General: 'general',
   Private: 'private',
+  Group: 'group',
 } as const;
 
 export type RoomType = (typeof RoomType)[keyof typeof RoomType];
@@ -133,6 +137,8 @@ export const WsEvents = {
   RoomJoin: 'room:join',
   RoomLeave: 'room:leave',
   RoomDeleted: 'room:deleted',
+  /** Чат появился или изменился (добавили участника, переименовали). Payload — RoomUpdatedPayload. */
+  RoomUpdated: 'room:updated',
   /** Онлайн/офлайн участника чата. Payload — ChatPresencePayload. */
   Presence: 'presence:update',
   /** Сервер шлёт клиенту, если он попытался сделать что-то недозволенное. */
@@ -155,6 +161,27 @@ export interface SendMessagePayload {
 
 export interface RoomDeletedPayload {
   roomId: string;
+}
+
+/**
+ * Сигнал «список чатов изменился»: тебя добавили в чат, чат переименовали.
+ * Приходит в личную сокет-комнату пользователя, поэтому его клиент может
+ * перечитать `/rooms` и войти в новую комнату.
+ */
+export interface RoomUpdatedPayload {
+  roomId: string;
+}
+
+/** Тело `POST /rooms/group`: создать групповой чат. */
+export interface CreateGroupRoomRequest {
+  name: string;
+  /** Username людей, которых сразу кладём в группу. */
+  memberUsernames: string[];
+}
+
+/** Тело `PATCH /rooms/:id`: переименовать группу (только владелец). */
+export interface RenameRoomRequest {
+  name: string;
 }
 
 // --- Присутствие (presence) ---
@@ -211,6 +238,13 @@ export const Limits = {
   emailMax: 254,
   /** Вход по QR: сколько секунд действует код. */
   qrLoginTtlSeconds: 120,
+  /** Название группы. */
+  groupNameMin: 1,
+  groupNameMax: 64,
+  /** Вместе с владельцем — не больше стольки человек в одной группе. */
+  groupMaxMembers: 100,
+  /** За один запрос создания группы можно позвать не больше стольки человек. */
+  groupInitialMembersMax: 99,
 } as const;
 
 // --- Восстановление доступа по email ---

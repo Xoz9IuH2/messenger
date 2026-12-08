@@ -1,9 +1,11 @@
 import { FormEvent, useEffect, useRef, useState } from 'react';
 import { Limits, RoomType, type Room } from '@messenger/shared';
 import { useAuth } from '../../lib/auth-context';
+import { useChats } from '../../lib/chats-context';
 import { usePresence } from '../../lib/presence-context';
 import { useChatMessages, type UiMessage } from '../../hooks/useChats';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
+import { GroupInfoDialog } from '../../components/GroupInfoDialog';
 import { formatTime, toInitials } from '../../lib/format';
 
 interface Props {
@@ -13,6 +15,7 @@ interface Props {
 
 function roomLabel(room: Room): string {
   if (room.type === RoomType.General) return room.name ?? 'general';
+  if (room.type === RoomType.Group) return room.name ?? 'Группа';
   return room.peer?.username ?? 'Личка';
 }
 
@@ -20,6 +23,7 @@ const TOP_THRESHOLD = 48;
 
 export function MobileChatRoom({ room, onBack }: Props) {
   const { user } = useAuth();
+  const { reload: reloadChats } = useChats();
   const { isOnline } = usePresence();
   const {
     messages,
@@ -38,6 +42,7 @@ export function MobileChatRoom({ room, onBack }: Props) {
   const [deleting, setDeleting] = useState(false);
   const [atBottom, setAtBottom] = useState(true);
   const [unread, setUnread] = useState(0);
+  const [groupOpen, setGroupOpen] = useState(false);
   const listRef = useRef<HTMLDivElement | null>(null);
   const firstIdRef = useRef<string | null>(null);
   const prevHeightRef = useRef(0);
@@ -113,6 +118,7 @@ export function MobileChatRoom({ room, onBack }: Props) {
 
   const label = roomLabel(room);
   const isPrivate = room.type === RoomType.Private;
+  const isGroup = room.type === RoomType.Group;
   const peerOnline = isPrivate ? isOnline(room.id, room.peer?.id) : false;
   const trimmed = text.trim();
 
@@ -139,9 +145,22 @@ export function MobileChatRoom({ room, onBack }: Props) {
                 ? peerOnline
                   ? 'в сети'
                   : 'не в сети'
-                : 'общий чат'}
+                : isGroup
+                  ? 'групповой чат'
+                  : 'общий чат'}
             </div>
           </div>
+          {isGroup ? (
+            <button
+              type="button"
+              className="mobile-chat-manage"
+              title="Участники группы"
+              aria-label="Участники группы"
+              onClick={() => setGroupOpen(true)}
+            >
+              <i className="fas fa-users" />
+            </button>
+          ) : null}
         </div>
 
         <div
@@ -286,6 +305,22 @@ export function MobileChatRoom({ room, onBack }: Props) {
           if (!deleting) setPendingDelete(null);
         }}
       />
+
+      {isGroup ? (
+        <GroupInfoDialog
+          open={groupOpen}
+          room={room}
+          onClose={() => setGroupOpen(false)}
+          onChanged={() => {
+            void reload();
+            void reloadChats(room.id);
+          }}
+          onLeft={() => {
+            setGroupOpen(false);
+            onBack();
+          }}
+        />
+      ) : null}
     </div>
   );
 }

@@ -7,10 +7,13 @@
  */
 import type { Room } from './index.js';
 
-/** Отображаемое имя чата: у лички — собеседник, у комнаты — название. */
+/** Отображаемое имя чата: у лички — собеседник, у группы/комнаты — название. */
 export function roomDisplayName(room: Room): string {
   if (room.type === 'private') {
     return room.peer?.username ?? 'Личка';
+  }
+  if (room.type === 'group') {
+    return room.name ?? 'Группа';
   }
   return room.name ?? 'Чат';
 }

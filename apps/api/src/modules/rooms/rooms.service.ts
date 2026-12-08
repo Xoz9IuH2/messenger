@@ -8,6 +8,7 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import {
+  Limits,
   MemberRole,
   RoomType,
   type Room,
@@ -31,6 +32,18 @@ export const ROOM_DELETED_EVENT = 'room.deleted';
 export interface RoomDeletedEvent {
   roomId: string;
   deletedById: string;
+}
+
+/**
+ * Внутреннее событие: состав/название чата изменились — надо сказать клиентам
+ * этих пользователей перечитать список чатов. Отдельный сигнал нужен потому,
+ * что добавленный участник ещё не сидит в сокет-комнате чата.
+ */
+export const ROOM_UPDATED_EVENT = 'room.updated';
+
+export interface RoomUpdatedEvent {
+  roomId: string;
+  userIds: string[];
 }
 
 /** Строка, которую отдаёт getRawMany() для последнего сообщения. */
@@ -325,28 +338,129 @@ export class RoomsService implements OnApplicationBootstrap {
     return privateRooms.find((room) => room.id === common.roomId) ?? null;
   }
 
+  // --- Групповые чаты ---
+
+  /**
+   * Создать групповой чат. Владелец — создатель. Остальных резолвим по
+   * username: несуществующих молча пропускаем (как в контактах), себя в
+   * списке игнорируем, дубликаты схлопываем.
+   */
+  async createGroupRoom(
+    ownerId: string,
+    name: string,
+    memberUsernames: string[],
+  ): Promise<Room> {
+    const uniqueLower = [
+      ...new Set(memberUsernames.map((username) => username.trim().toLowerCase())),
+    ].filter((username) => username.length > 0);
+
+    const invited = (await this.users.findByUsernames(uniqueLower)).filter(
+      (user) => user.id !== ownerId,
+    );
+
+    if (invited.length + 1 > Limits.groupMaxMembers) {
+      throw new BadRequestException(
+        `В группе не может быть больше ${Limits.groupMaxMembers} участников`,
+      );
+    }
+
+    const room = await this.rooms.save(
+      this.rooms.create({ type: RoomType.Group, name, createdById: ownerId }),
+    );
+    await this.members.save([
+      this.members.create({ roomId: room.id, userId: ownerId, role: MemberRole.Owner }),
+      ...invited.map((user) =>
+        this.members.create({
+          roomId: room.id,
+          userId: user.id,
+          role: MemberRole.Member,
+        }),
+      ),
+    ]);
+
+    this.notifyRoomUpdated(
+      room.id,
+      invited.map((user) => user.id),
+    );
+
+    const [clientRoom] = await this.toClientRooms([room], ownerId);
+    return clientRoom;
+  }
+
+  /** Переименовать группу. Только владелец. */
+  async renameRoom(roomId: string, actorId: string, name: string): Promise<Room> {
+    const room = await this.rooms.findOneBy({ id: roomId });
+    if (!room) {
+      throw new NotFoundException('Чат не найден или удалён');
+    }
+    const actor = await this.assertMember(roomId, actorId);
+    if (room.type !== RoomType.Group) {
+      throw new ForbiddenException('Переименовать можно только групповой чат');
+    }
+    if (actor.role !== MemberRole.Owner) {
+      throw new ForbiddenException('Переименовать группу может только владелец');
+    }
+
+    await this.rooms.update({ id: roomId }, { name });
+    room.name = name;
+
+    const members = await this.members.findBy({ roomId });
+    this.notifyRoomUpdated(
+      roomId,
+      members.map((member) => member.userId),
+    );
+
+    const [clientRoom] = await this.toClientRooms([room], actorId);
+    return clientRoom;
+  }
+
   // --- Добавление и удаление участников ---
 
   /**
-   * Добавление участников. Групповых чатов пока нет, поэтому любой вызов
-   * отклоняется: в общую комнату попадают все при регистрации, а личка
-   * только для двоих. Отвечаем 403, а не 404: чат существует, но правило запрещает.
+   * Добавление участников. В general нельзя (там все и так есть), в личку
+   * нельзя (она только для двоих), в группу — только владелец.
    */
   async addMember(roomId: string, actorId: string, targetUsername: string): Promise<RoomMember> {
     const room = await this.rooms.findOneBy({ id: roomId });
     if (!room) {
       throw new NotFoundException('Чат не найден или удалён');
     }
-    await this.assertMember(roomId, actorId);
+    const actor = await this.assertMember(roomId, actorId);
 
     if (room.type === RoomType.General) {
       throw new ForbiddenException(
         'В общую комнату добавлять нельзя: туда попадают все при регистрации',
       );
     }
-    throw new ForbiddenException(
-      `Личка только для двоих: добавить ${targetUsername} третьим нельзя, групповых чатов пока нет`,
+    if (room.type === RoomType.Private) {
+      throw new ForbiddenException('В личку добавлять нельзя: она только для двоих');
+    }
+    if (actor.role !== MemberRole.Owner) {
+      throw new ForbiddenException('Добавлять участников может только владелец группы');
+    }
+
+    const target = await this.users.findByUsername(targetUsername);
+    if (!target) {
+      throw new NotFoundException(`Пользователь ${targetUsername} не найден`);
+    }
+
+    const existing = await this.members.findOneBy({ roomId, userId: target.id });
+    if (existing) {
+      return toSharedMember(existing, target.username);
+    }
+
+    const count = await this.members.countBy({ roomId });
+    if (count >= Limits.groupMaxMembers) {
+      throw new BadRequestException(
+        `В группе уже максимум участников (${Limits.groupMaxMembers})`,
+      );
+    }
+
+    const member = await this.members.save(
+      this.members.create({ roomId, userId: target.id, role: MemberRole.Member }),
     );
+    this.notifyRoomUpdated(roomId, [target.id]);
+    return toSharedMember(member, target.username);
   }
 
   /**
@@ -369,9 +483,14 @@ export class RoomsService implements OnApplicationBootstrap {
     }
 
     await this.members.delete({ roomId, userId: targetUserId });
+    // Кикнутому надо убрать чат из списка без перезагрузки; сам выходящий и
+    // так знает. Личка: у оставшегося peer станет null — фронт это уже умеет.
+    if (targetUserId !== actorId) {
+      this.notifyRoomUpdated(roomId, [targetUserId]);
+    }
   }
 
-  /** Мягко удаляет чат: личку — любой её участник; general удалить нельзя; для групп — только владелец. */
+  /** Группу может удалить только владелец; личку — любой участник. */
   async deleteRoom(roomId: string, actorId: string): Promise<void> {
     const room = await this.rooms.findOneBy({ id: roomId });
     if (!room) {
@@ -409,6 +528,17 @@ export class RoomsService implements OnApplicationBootstrap {
       return existing;
     }
     return this.members.save(this.members.create({ roomId: room.id, userId, role }));
+  }
+
+  /** Сказать клиентам этих пользователей перечитать список чатов. */
+  private notifyRoomUpdated(roomId: string, userIds: string[]): void {
+    if (userIds.length === 0) {
+      return;
+    }
+    this.events.emit(ROOM_UPDATED_EVENT, {
+      roomId,
+      userIds,
+    } satisfies RoomUpdatedEvent);
   }
 }
 

@@ -144,14 +144,22 @@ export function useChats(): ChatState {
         setActiveRoom((prev) => (prev?.id === payload.roomId ? null : prev));
       };
 
+      // Состав/название чата изменились (меня добавили в группу, переименовали)
+      // — перечитываем список, чтобы чат появился и я вошёл в сокет-комнату.
+      const onUpdated = () => {
+        void load();
+      };
+
       socket.on(WsEvents.MessageNew, handler);
       socket.on(WsEvents.Error, onErr);
       socket.on(WsEvents.RoomDeleted, onDeleted);
+      socket.on(WsEvents.RoomUpdated, onUpdated);
 
       detach = () => {
         socket.off(WsEvents.MessageNew, handler);
         socket.off(WsEvents.Error, onErr);
         socket.off(WsEvents.RoomDeleted, onDeleted);
+        socket.off(WsEvents.RoomUpdated, onUpdated);
         detach = null;
       };
     };
@@ -163,7 +171,7 @@ export function useChats(): ChatState {
       unsub();
       detach?.();
     };
-  }, [postRead]);
+  }, [postRead, load]);
 
   useEffect(() => {
     activeRoomIdRef.current = activeRoom?.id ?? null;

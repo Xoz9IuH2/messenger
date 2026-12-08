@@ -18,6 +18,7 @@ import { Avatar } from '../../components/Avatar';
 import { MessageBubble } from '../../components/MessageBubble';
 import { MessageInput } from '../../components/MessageInput';
 import { ConfirmModal } from '../../components/ConfirmModal';
+import { GroupInfoModal } from '../../components/GroupInfoModal';
 import { useChatMessages, ChatMessage } from '../../hooks/useChats';
 import { useChats } from '../../lib/chats-context';
 import { usePresence } from '../../lib/presence-context';
@@ -49,7 +50,7 @@ export default function ChatScreen() {
     deleteMessage,
     reload,
   } = useChatMessages(String(id));
-  const { markRead } = useChats();
+  const { markRead, reload: reloadChats } = useChats();
 
   const listRef = useRef<FlatList<ChatMessage>>(null);
   const atBottomRef = useRef(true);
@@ -57,6 +58,7 @@ export default function ChatScreen() {
   const [unread, setUnread] = useState(0);
   const [pendingDelete, setPendingDelete] = useState<ChatMessage | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [groupOpen, setGroupOpen] = useState(false);
   const prevCountRef = useRef(0);
   const firstIdRef = useRef<string | null>(null);
 
@@ -131,12 +133,13 @@ export default function ChatScreen() {
   const roomTitle = chat
     ? chat.type === 'private'
       ? chat.peer?.username ?? 'Личка'
-      : chat.name ?? 'Чат'
+      : chat.name ?? (chat.type === 'group' ? 'Группа' : 'Чат')
     : 'Чат';
 
   const initials = toInitials(roomTitle);
 
   const isPrivateChat = chat?.type === 'private';
+  const isGroupChat = chat?.type === 'group';
   const peerOnline = isPrivateChat
     ? isOnline(chat?.id, chat?.peer?.id)
     : false;
@@ -170,9 +173,26 @@ export default function ChatScreen() {
                 ? peerOnline
                   ? 'в сети'
                   : 'не в сети'
-                : 'общий чат'}
+                : isGroupChat
+                  ? 'групповой чат'
+                  : 'общий чат'}
             </Text>
           </View>
+
+          {isGroupChat ? (
+            <Pressable
+              onPress={() => setGroupOpen(true)}
+              hitSlop={10}
+              style={styles.back}
+              accessibilityLabel="Участники группы"
+            >
+              <Ionicons
+                name="people-outline"
+                size={24}
+                color={colors.textPrimary}
+              />
+            </Pressable>
+          ) : null}
         </View>
 
         {error && !chat ? (
@@ -275,6 +295,22 @@ export default function ChatScreen() {
           if (!deleting) setPendingDelete(null);
         }}
       />
+
+      {isGroupChat && chat ? (
+        <GroupInfoModal
+          visible={groupOpen}
+          room={chat}
+          onClose={() => setGroupOpen(false)}
+          onChanged={() => {
+            void reload();
+            void reloadChats(true);
+          }}
+          onLeft={() => {
+            setGroupOpen(false);
+            router.replace('/(tabs)');
+          }}
+        />
+      ) : null}
     </SafeAreaView>
   );
 }
