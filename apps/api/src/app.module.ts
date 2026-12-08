@@ -23,7 +23,11 @@ import { validateEnv } from './config/env.validation.js';
       isGlobal: true,
       // .env в проде лежит в корне репозитория, а pnpm запускает API из apps/api.
       // Первый существующий файл имеет приоритет; локальный apps/api/.env — запасной.
-      envFilePath: [resolve(__dirname, '../../../.env'), resolve(__dirname, '../.env'), '.env'],
+      envFilePath: [
+        resolve(__dirname, '../../../.env'),
+        resolve(__dirname, '../.env'),
+        '.env',
+      ],
       validate: validateEnv,
     }),
 

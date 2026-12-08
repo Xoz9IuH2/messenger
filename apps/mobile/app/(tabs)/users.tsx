@@ -21,7 +21,10 @@ import {
 } from '@messenger/shared';
 import { SearchBar } from '../../components/SearchBar';
 import { PrimaryButton } from '../../components/PrimaryButton';
+<<<<<<< HEAD
 import { ConfirmModal } from '../../components/ConfirmModal';
+=======
+>>>>>>> origin/main
 import { useChats } from '../../lib/chats-context';
 import { apiRequest } from '../../lib/api';
 import { getUser } from '../../lib/auth-storage';
@@ -45,9 +48,13 @@ export default function UsersScreen() {
   const [state, setState] = useState<SearchState>({ kind: 'idle' });
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
+<<<<<<< HEAD
   const [pendingDelete, setPendingDelete] = useState<Room | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+=======
+  const [myUsername, setMyUsername] = useState('');
+>>>>>>> origin/main
 
   const { rooms, setActiveRoom, reload } = useChats();
   const [myUsername, setMyUsername] = useState<string | null>(null);
@@ -61,6 +68,14 @@ export default function UsersScreen() {
     return () => {
       mounted = false;
     };
+  }, []);
+
+  // Свой ник нужен, чтобы не предлагать написать самому себе.
+  useEffect(() => {
+    (async () => {
+      const me = await getUser<AuthUser>();
+      if (me) setMyUsername(me.username);
+    })();
   }, []);
 
   const myUsers = rooms.filter(
@@ -119,7 +134,11 @@ export default function UsersScreen() {
           method: 'POST',
           body: { username },
         });
+<<<<<<< HEAD
         await reload(true, room.id);
+=======
+        await reload(false, room.id);
+>>>>>>> origin/main
         setActiveRoom(room);
         setQuery('');
         setState({ kind: 'idle' });

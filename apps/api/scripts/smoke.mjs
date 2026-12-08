@@ -1155,11 +1155,19 @@ if (ownerSocket.ok && guestSocket.ok) {
 // и слушатель должен висеть заранее.
 const deletedForOwnerPromise =
   ownerSocket.ok && guestSocket.ok
-    ? waitForEvent(ownerSocket.socket, 'room:deleted', (payload) => payload?.roomId === doomedId)
+    ? waitForEvent(
+        ownerSocket.socket,
+        'room:deleted',
+        (payload) => payload?.roomId === doomedId,
+      )
     : Promise.resolve(null);
 const deletedForGuestPromise =
   ownerSocket.ok && guestSocket.ok
-    ? waitForEvent(guestSocket.socket, 'room:deleted', (payload) => payload?.roomId === doomedId)
+    ? waitForEvent(
+        guestSocket.socket,
+        'room:deleted',
+        (payload) => payload?.roomId === doomedId,
+      )
     : Promise.resolve(null);
 const deleteAsPeer = await api('DELETE', `/rooms/${doomedId}`, undefined, guestSession.token);
 check(

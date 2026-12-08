@@ -34,23 +34,7 @@ API поднимать только на `127.0.0.1:3010`. Наружу — ко
 rate-limit за nginx добавьте туда `TRUST_PROXY=true`: иначе API видит IP nginx
 `127.0.0.1` и считает всех пользователей одним клиентом.
 
-Для восстановления пароля по email добавьте в тот же `.env` один из вариантов.
-
-SMTP (рекомендуется) — работает с любым провайдером (Яндекс, Gmail с «паролем
-приложения», Resend, SendGrid):
-
-```bash
-MAIL_HOST=smtp.yandex.ru
-MAIL_PORT=465
-MAIL_SECURE=true
-MAIL_USER=robot@your-domain.ru
-MAIL_PASS=пароль-или-пароль-приложения
-MAIL_FROM=robot@your-domain.ru
-WEB_APP_URL=https://your-web-app.ru
-PASSWORD_RESET_TTL_MINUTES=30
-```
-
-HTTP-шлюз (альтернатива, если рядом стоит отдельный SMTP-мост):
+Для восстановления пароля по email добавьте в тот же `.env`:
 
 ```bash
 MAIL_WEBHOOK_URL=https://mail-gateway.example.com/send
@@ -61,11 +45,9 @@ WEB_APP_URL=https://your-web-app.ru
 PASSWORD_RESET_TTL_MINUTES=30
 ```
 
-Почта необязательна: без SMTP и без `MAIL_WEBHOOK_URL` API работает, но письма
-не уходят. Шлюз должен принимать `POST` с JSON `{ from, to, subject, text, html }`.
-Для реальной доставки `MAIL_FROM` — существующий ящик того же домена/провайдера
-(иначе письма уходят в спам или отклоняются). После добавления переменных
-перезапустите `messenger-api`.
+`MAIL_WEBHOOK_URL` необязателен: без него API работает, но письма не уходят.
+Шлюз должен принимать `POST` с JSON `{ from, to, subject, text, html }`.
+После добавления переменных перезапустите `messenger-api`.
 
 Демка: http://185.65.200.135:8080
 
@@ -88,7 +70,6 @@ ls -lh /home/mermaid/backups/
 ```
 
 Скрипт `backup-db.sh` использует `pg_dump`, берёт параметры подключения из `.env` (DB_HOST/DB_PORT/DB_NAME/DB_USER/DB_PASSWORD). Восстановление из бэкапа:
-
 ```bash
 gunzip -c /home/mermaid/backups/messenger_YYYYMMDD_HHMMSS.sql.gz | psql -h ... -U ... -d messenger
 ```
@@ -128,6 +109,61 @@ systemctl list-timers messenger-healthcheck.timer
 
 Состояние (сколько провалов подряд и отправлен ли уже алерт) лежит в
 `/home/mermaid/.local/state/messenger-healthcheck/`.
+
+### Почему нужен туннель
+
+С этого VPS `api.telegram.org` недоступен: TCP на 443 не проходит (блокировка
+провайдера/РКН), DNS при этом резолвится. Поэтому алерты ходят через
+AmneziaWG-туннель (WARP-конфиг), и в него завёрнуты **только подсети
+Telegram** — остальной трафик сервера (API, Postgres, git) идёт напрямую.
+
+Используется userspace-реализация `amneziawg-go` — без DKMS и сборки модуля
+ядра, чтобы ничего не ломать на kernel 6.12.
+
+### Установка клиента
+
+```bash
+# 1. awg / awg-quick — готовые бинарники amneziawg-tools (ubuntu-22.04 сборка,
+#    на Debian 13 работает): положить в /usr/local/bin
+# 2. amneziawg-go собрать из исходников:
+sudo apt-get install -y golang-go git
+git clone --depth 1 https://github.com/amnezia-vpn/amneziawg-go /tmp/awg-go
+cd /tmp/awg-go && CGO_ENABLED=0 go build -trimpath -ldflags '-s -w' \
+  -o /usr/local/bin/amneziawg-go .
+```
+
+### Конфиг туннеля
+
+`/etc/amnezia/amneziawg/awg-alerts.conf`, права `600 root:root`. Отличия от
+исходного WARP-конфига:
+
+- убрана строка `DNS` (иначе `awg-quick` перезапишет `/etc/resolv.conf`);
+- оставлен только IPv4-адрес интерфейса;
+- `Table = off` + `PostUp`/`PostDown` с маршрутами на подсети Telegram:
+  `91.108.4.0/22`, `91.108.8.0/22`, `91.108.12.0/22`, `91.108.16.0/22`,
+  `91.108.20.0/22`, `91.108.56.0/22`, `149.154.160.0/20`, `95.161.64.0/20`;
+- `PersistentKeepalive = 25` для пира.
+
+Приватный ключ в репозиторий не коммитим — он лежит только на сервере.
+
+### Службы
+
+```bash
+sudo cp deploy/awg-alerts.service deploy/awg-alerts-watchdog.service \
+        deploy/awg-alerts-watchdog.timer /etc/systemd/system/
+sudo install -m 755 deploy/awg-alerts-check.sh /usr/local/bin/awg-alerts-check.sh
+sudo systemctl daemon-reload
+sudo systemctl enable --now awg-alerts.service
+sudo systemctl enable --now awg-alerts-watchdog.timer
+# Проверка
+awg show awg-alerts latest-handshakes
+ip -4 route get 149.154.166.110
+curl -sS https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN/getMe
+```
+
+`awg-alerts-watchdog.timer` раз в 2 минуты проверяет время последнего
+рукопожатия: если оно старше 5 минут, туннель перезапускается. Это закрывает
+случай «туннель тихо отвалился»: без вотчдога мониторинг ослеп бы молча.
 
 ## Не делать сейчас
 
