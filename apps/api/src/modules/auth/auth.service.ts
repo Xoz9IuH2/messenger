@@ -13,14 +13,15 @@ export class AuthService {
     private readonly roomsService: RoomsService,
   ) {}
 
-  async register(username: string, password: string): Promise<SharedUser> {
+  async register(username: string, password: string, email?: string): Promise<SharedUser> {
     const existingUser = await this.usersService.findByUsername(username);
     if (existingUser) {
       throw new ConflictException('Пользователь с таким username уже есть');
     }
 
     const passwordHash = await bcrypt.hash(password, 10);
-    const user = await this.usersService.createUser(username, passwordHash);
+    // Email необязателен: старые клиенты присылают только username/password.
+    const user = await this.usersService.createUser(username, passwordHash, email);
 
     // Каждый новый участник сразу попадает в общую комнату general:
     // так правило «историю видят только участники чата» работает одинаково
@@ -46,6 +47,9 @@ export class AuthService {
     const accessToken = await this.jwt.signAsync({
       sub: user.id,
       username: user.username,
+      // Версия сессии позволяет мгновенно отозвать старые токены после
+      // сброса пароля: guard сравнит её с текущей в базе.
+      tokenVersion: user.tokenVersion,
     });
 
     return { accessToken, user: this.toSharedUser(user) };

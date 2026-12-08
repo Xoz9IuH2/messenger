@@ -5,7 +5,7 @@
  * Именно это чаще всего дублировалось в двух приложениях и расходилось
  * (например, обработка `room:deleted` правилась в двух местах).
  */
-import type { Room } from './index';
+import type { Room } from './index.js';
 
 /** Отображаемое имя чата: у лички — собеседник, у комнаты — название. */
 export function roomDisplayName(room: Room): string {

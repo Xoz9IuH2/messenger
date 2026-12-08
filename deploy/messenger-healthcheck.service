@@ -1,0 +1,12 @@
+[Unit]
+Description=Messenger API healthcheck
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=mermaid
+Group=mermaid
+Environment=HOME=/home/mermaid
+ExecStart=/home/mermaid/apps/messenger/deploy/healthcheck.sh
+Nice=10

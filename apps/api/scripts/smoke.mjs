@@ -9,6 +9,8 @@
  *
  * Код возврата: 0 — все проверки прошли, 1 — есть провалы.
  */
+import { createHash } from 'node:crypto';
+import { contactHashInput } from '@messenger/shared';
 import { io } from 'socket.io-client';
 
 const API = process.env.API_URL ?? 'http://localhost:3000';
@@ -126,6 +128,156 @@ check('alice и bob зарегистрированы и залогинены', B
 check(
   'логин не чувствует регистр (ALICE == alice)',
   (await api('POST', '/auth/login', { username: 'ALICE', password: PASSWORD })).status === 201,
+);
+
+// --- Push-токены: привязка устройства и перепривязка при смене аккаунта ---
+// Токен уникален на прогон: в базе могли остаться строки от прошлых запусков.
+const deviceToken = `smoke-device-${RUN}-${Date.now()}`;
+const aliceTokensBefore = (await api('GET', '/push-tokens', undefined, alice.token)).body;
+const bobTokensBefore = (await api('GET', '/push-tokens', undefined, bob.token)).body;
+
+const pushNoAuth = await api('POST', '/push-tokens', { token: deviceToken, platform: 'android' });
+check(
+  'push: POST /push-tokens без JWT -> 401',
+  pushNoAuth.status === 401,
+  `код ${pushNoAuth.status}`,
+);
+
+const pushFirst = await api(
+  'POST',
+  '/push-tokens',
+  { token: deviceToken, platform: 'android' },
+  alice.token,
+);
+const pushAgain = await api(
+  'POST',
+  '/push-tokens',
+  { token: deviceToken, platform: 'ios' },
+  alice.token,
+);
+const aliceTokensAfter = (await api('GET', '/push-tokens', undefined, alice.token)).body;
+check(
+  'push: повторная регистрация токена -> 204 и без дубля',
+  pushFirst.status === 204 &&
+    pushAgain.status === 204 &&
+    aliceTokensAfter.length === aliceTokensBefore.length + 1,
+  `коды ${pushFirst.status}/${pushAgain.status}, токенов ${aliceTokensBefore.length} -> ${aliceTokensAfter.length}`,
+);
+
+const pushRebind = await api(
+  'POST',
+  '/push-tokens',
+  { token: deviceToken, platform: 'android' },
+  bob.token,
+);
+const aliceAfterRebind = (await api('GET', '/push-tokens', undefined, alice.token)).body;
+const bobAfterRebind = (await api('GET', '/push-tokens', undefined, bob.token)).body;
+check(
+  'push: токен перепривязан к новому аккаунту (alice -> bob)',
+  pushRebind.status === 204 &&
+    aliceAfterRebind.length === aliceTokensBefore.length &&
+    bobAfterRebind.length === bobTokensBefore.length + 1,
+  `alice ${aliceAfterRebind.length}, bob ${bobAfterRebind.length}`,
+);
+
+// Чужой DELETE не должен снять токен у владельца: фильтр token + userId.
+const alienDelete = await api('DELETE', '/push-tokens', { token: deviceToken }, alice.token);
+const bobAfterAlienDelete = (await api('GET', '/push-tokens', undefined, bob.token)).body;
+const ownDelete = await api('DELETE', '/push-tokens', { token: deviceToken }, bob.token);
+const bobAfterOwnDelete = (await api('GET', '/push-tokens', undefined, bob.token)).body;
+check(
+  'push: DELETE снимает только свой токен',
+  alienDelete.status === 204 &&
+    bobAfterAlienDelete.length === bobTokensBefore.length + 1 &&
+    ownDelete.status === 204 &&
+    bobAfterOwnDelete.length === bobTokensBefore.length,
+  `чужой DELETE ${alienDelete.status}, после своего ${bobAfterOwnDelete.length}`,
+);
+
+// --- Восстановление доступа по email ---
+// Письмо в CI не уходит (нет MAIL_WEBHOOK_URL), поэтому полный сценарий
+// «токен из письма -> новый пароль» проверяется юнит-тестами. Здесь —
+// публичный контракт: одинаковый ответ на существующий и неизвестный email,
+// привязка почты под JWT, конфликт чужого адреса и отказ по мусорному токену.
+const mailUser = `mail_${RUN}`;
+const mailUserEmail = `${mailUser}@example.com`;
+const mailRegister = await api('POST', '/auth/register', {
+  username: mailUser,
+  password: PASSWORD,
+  email: mailUserEmail,
+});
+check(
+  'регистрация с необязательным email -> 201',
+  mailRegister.status === 201 && mailRegister.body?.username === mailUser,
+  `код ${mailRegister.status}`,
+);
+check(
+  'в профиле регистрации нет email/хеша пароля',
+  !('email' in (mailRegister.body ?? {})) && !('passwordHash' in (mailRegister.body ?? {})),
+  `поля: ${Object.keys(mailRegister.body ?? {}).join(',')}`,
+);
+const mailLogin = await api('POST', '/auth/login', { username: mailUser, password: PASSWORD });
+const mailToken = mailLogin.body?.accessToken;
+check(
+  'логин нового пользователя с email -> 201 и токен',
+  mailLogin.status === 201 && Boolean(mailToken),
+  `код ${mailLogin.status}`,
+);
+
+const setEmailNoAuth = await api('PATCH', '/users/me/email', { email: `${mailUser}@example.com` });
+check(
+  'PATCH /users/me/email без токена -> 401',
+  setEmailNoAuth.status === 401,
+  `код ${setEmailNoAuth.status}`,
+);
+
+const setEmailBad = await api('PATCH', '/users/me/email', { email: 'not-an-email' }, mailToken);
+check('PATCH /users/me/email с мусором -> 400', setEmailBad.status === 400, `код ${setEmailBad.status}`);
+
+const newEmail = `updated_${RUN}@example.com`;
+const setEmailOk = await api('PATCH', '/users/me/email', { email: newEmail }, mailToken);
+check(
+  'привязка своего email -> 204 без тела',
+  setEmailOk.status === 204 && !setEmailOk.body,
+  `код ${setEmailOk.status}, тело: ${JSON.stringify(setEmailOk.body)}`,
+);
+
+const setEmailTaken = await api('PATCH', '/users/me/email', { email: newEmail }, carol.token);
+check(
+  'чужой email привязать нельзя (409)',
+  setEmailTaken.status === 409,
+  `код ${setEmailTaken.status}, ${setEmailTaken.body?.message ?? ''}`,
+);
+
+const forgotKnown = await api('POST', '/auth/forgot-password', { email: newEmail });
+const forgotUnknown = await api('POST', '/auth/forgot-password', {
+  email: `nobody_${RUN}@example.com`,
+});
+check(
+  'forgot-password: существующий и неизвестный email отвечают одинаково (204)',
+  forgotKnown.status === 204 && forgotUnknown.status === 204,
+  `коды ${forgotKnown.status}/${forgotUnknown.status}`,
+);
+const forgotBad = await api('POST', '/auth/forgot-password', { email: 'not-an-email' });
+check('forgot-password: мусорный email -> 400', forgotBad.status === 400, `код ${forgotBad.status}`);
+
+const resetBadToken = await api('POST', '/auth/reset-password', {
+  token: 'this-token-was-never-issued',
+  password: 'new-secret-123',
+});
+check(
+  'reset-password: несуществующий токен -> 400',
+  resetBadToken.status === 400,
+  `код ${resetBadToken.status}`,
+);
+const resetShortPassword = await api('POST', '/auth/reset-password', {
+  token: 'this-token-was-never-issued',
+  password: 'x',
+});
+check(
+  'reset-password: короткий пароль -> 400',
+  resetShortPassword.status === 400,
+  `код ${resetShortPassword.status}`,
 );
 
 // --- Чаты: general есть у всех троих ---
@@ -341,6 +493,168 @@ check(
 const noQuery = await api('GET', '/users', undefined, alice.token);
 check('GET /users без q -> 400', noQuery.status === 400, `код ${noQuery.status}`);
 
+// --- Телефоны и импорт контактов ---
+// Телефон в открытом виде не хранится: клиент и сервер считают один и тот же
+// sha256 от contactHashInput() из shared. Ниже проверяем именно этот контракт.
+const digit = (source) => source.toString().padStart(10, '9').slice(-10);
+const aliceDigits = digit(`9${RUN}000`);
+const bobDigits = digit(`9${RUN}111`);
+const alicePhone = `+7${aliceDigits}`;
+const bobPhone = `+7${bobDigits}`;
+const hashOf = (phone) => createHash('sha256').update(contactHashInput(phone)).digest('hex');
+const aliceHash = hashOf(alicePhone);
+const bobHash = hashOf(bobPhone);
+const unknownHash = hashOf(`+7${digit(`9${RUN}999`)}`);
+const formatRu = (digits) =>
+  `+7 (${digits.slice(0, 3)}) ${digits.slice(3, 6)}-${digits.slice(6, 8)}-${digits.slice(8)}`;
+
+// Пользователь без телефона: импорт контактов должен требовать свой номер.
+// Отдельный аккаунт на прогон, чтобы не зависеть от прошлых запусков.
+const noPhoneUser = await registerAndLogin(`nophone_${RUN}`);
+
+const setPhoneNoAuth = await api('PATCH', '/users/me/phone', { phone: alicePhone });
+check(
+  'PATCH /users/me/phone без токена -> 401',
+  setPhoneNoAuth.status === 401,
+  `код ${setPhoneNoAuth.status}`,
+);
+
+const contactsWithoutPhone = await api(
+  'POST',
+  '/users/contacts',
+  { hashes: [aliceHash] },
+  noPhoneUser.token,
+);
+check(
+  'импорт контактов без своего телефона -> 400',
+  contactsWithoutPhone.status === 400,
+  `код ${contactsWithoutPhone.status}, ${contactsWithoutPhone.body?.message ?? ''}`,
+);
+
+const invalidPhone = await api('PATCH', '/users/me/phone', { phone: '12345' }, alice.token);
+check('некорректный телефон -> 400', invalidPhone.status === 400, `код ${invalidPhone.status}`);
+
+const setAlicePhone = await api(
+  'PATCH',
+  '/users/me/phone',
+  { phone: formatRu(aliceDigits) },
+  alice.token,
+);
+check(
+  'alice задала телефон (204, без тела)',
+  setAlicePhone.status === 204 && !setAlicePhone.body,
+  `код ${setAlicePhone.status}, тело: ${JSON.stringify(setAlicePhone.body)}`,
+);
+check(
+  'PATCH /users/me/phone не отдаёт телефон/хэш',
+  !JSON.stringify(setAlicePhone.body).match(/\+7|phoneHash/i),
+);
+
+const setAlicePhoneAgain = await api(
+  'PATCH',
+  '/users/me/phone',
+  { phone: `8 ${aliceDigits.slice(0, 3)} ${aliceDigits.slice(3, 6)} ${aliceDigits.slice(6)}` },
+  alice.token,
+);
+check(
+  'повторная запись того же номера в другом формате -> 204',
+  setAlicePhoneAgain.status === 204,
+  `код ${setAlicePhoneAgain.status}`,
+);
+
+const setBobPhone = await api('PATCH', '/users/me/phone', { phone: bobPhone }, bob.token);
+check('bob задал телефон', setBobPhone.status === 204, `код ${setBobPhone.status}`);
+
+const phoneTaken = await api('PATCH', '/users/me/phone', { phone: alicePhone }, carol.token);
+check(
+  'чужой номер привязать нельзя (409)',
+  phoneTaken.status === 409,
+  `код ${phoneTaken.status}, ${phoneTaken.body?.message ?? ''}`,
+);
+
+const contactsFound = await api('POST', '/users/contacts', { hashes: [aliceHash] }, bob.token);
+check(
+  'bob нашёл alice по хэшу её телефона',
+  contactsFound.status === 200 &&
+    Array.isArray(contactsFound.body) &&
+    contactsFound.body.some((u) => u.id === alice.user.id && u.username === alice.user.username),
+  `код ${contactsFound.status}, найдено ${Array.isArray(contactsFound.body) ? contactsFound.body.length : '—'}`,
+);
+check(
+  'в ответе только id и username (без телефона и хэша)',
+  Array.isArray(contactsFound.body) &&
+    contactsFound.body.every((u) => Object.keys(u).sort().join(',') === 'id,username'),
+);
+
+const contactsDedup = await api(
+  'POST',
+  '/users/contacts',
+  { hashes: [aliceHash, aliceHash.toUpperCase()] },
+  bob.token,
+);
+check(
+  'дубли и верхний регистр hex не дублируют ответ',
+  contactsDedup.status === 200 &&
+    Array.isArray(contactsDedup.body) &&
+    contactsDedup.body.filter((u) => u.id === alice.user.id).length === 1,
+  `код ${contactsDedup.status}, найдено ${Array.isArray(contactsDedup.body) ? contactsDedup.body.length : '—'}`,
+);
+
+const contactsUnknown = await api('POST', '/users/contacts', { hashes: [unknownHash] }, bob.token);
+check(
+  'чужой (незарегистрированный) номер -> пустой ответ',
+  contactsUnknown.status === 200 &&
+    Array.isArray(contactsUnknown.body) &&
+    contactsUnknown.body.length === 0,
+  `код ${contactsUnknown.status}, найдено ${Array.isArray(contactsUnknown.body) ? contactsUnknown.body.length : '—'}`,
+);
+
+const contactsSelf = await api(
+  'POST',
+  '/users/contacts',
+  { hashes: [bobHash, aliceHash] },
+  bob.token,
+);
+check(
+  'свой хэш не возвращает себя',
+  contactsSelf.status === 200 &&
+    Array.isArray(contactsSelf.body) &&
+    !contactsSelf.body.some((u) => u.id === bob.user.id) &&
+    contactsSelf.body.some((u) => u.id === alice.user.id),
+  `код ${contactsSelf.status}, найдено ${contactsSelf.body?.map?.((u) => u.username).join(',') ?? '—'}`,
+);
+
+const contactsEmpty = await api('POST', '/users/contacts', { hashes: [] }, bob.token);
+check('пустой hashes -> 400', contactsEmpty.status === 400, `код ${contactsEmpty.status}`);
+
+const contactsBadHash = await api('POST', '/users/contacts', { hashes: ['not-a-hash'] }, bob.token);
+check('невалидный хэш -> 400', contactsBadHash.status === 400, `код ${contactsBadHash.status}`);
+
+const contactsTooMany = await api(
+  'POST',
+  '/users/contacts',
+  { hashes: Array.from({ length: 1001 }, () => aliceHash) },
+  bob.token,
+);
+check(
+  'больше 1000 хэшей за раз -> 400',
+  contactsTooMany.status === 400,
+  `код ${contactsTooMany.status}`,
+);
+
+const contactsNoAuth = await api('POST', '/users/contacts', { hashes: [aliceHash] });
+check(
+  'POST /users/contacts без токена -> 401',
+  contactsNoAuth.status === 401,
+  `код ${contactsNoAuth.status}`,
+);
+
+check(
+  'в профиле после логина нет phoneHash',
+  !('phoneHash' in alice.user),
+  `поля: ${Object.keys(alice.user).join(',')}`,
+);
+
 // --- Удаление чата: правила доступа и последствия ---
 // Берём личку alice-dave и спрашиваем у API, кто в ней владелец: после
 // предыдущих прогонов комнату мог создать другой, и полагаться на «создал
@@ -399,11 +713,38 @@ check(
 
 // Удалить личку может любой её участник, не только владелец: иначе фронту
 // пришлось бы выходить через members, оставляя у владельца «мёртвую личку».
+// Оба участника сидят в сокет-комнате: ждём room:deleted у обоих.
+const daveSocket = await connect(dave.token);
+check('сокет dave подключается', daveSocket.ok, daveSocket.message ?? '');
+const ownerSocket = ownerSession.user.id === dave.user.id ? daveSocket : aliceSocket;
+const guestSocket = guestSession.user.id === dave.user.id ? daveSocket : aliceSocket;
+if (ownerSocket.ok && guestSocket.ok) {
+  ownerSocket.socket.emit('room:join', doomedId);
+  guestSocket.socket.emit('room:join', doomedId);
+  await sleep(300);
+}
+// Подписываемся ДО удаления: событие уходит в момент DELETE,
+// и слушатель должен висеть заранее.
+const deletedForOwnerPromise =
+  ownerSocket.ok && guestSocket.ok
+    ? waitForEvent(ownerSocket.socket, 'room:deleted', (payload) => payload?.roomId === doomedId)
+    : Promise.resolve(null);
+const deletedForGuestPromise =
+  ownerSocket.ok && guestSocket.ok
+    ? waitForEvent(guestSocket.socket, 'room:deleted', (payload) => payload?.roomId === doomedId)
+    : Promise.resolve(null);
 const deleteAsPeer = await api('DELETE', `/rooms/${doomedId}`, undefined, guestSession.token);
 check(
   'участник не владелец может удалить личку (204)',
   deleteAsPeer.status === 204,
   `код ${deleteAsPeer.status}`,
+);
+const deletedForOwner = await deletedForOwnerPromise;
+const deletedForGuest = await deletedForGuestPromise;
+check('удаливший получил room:deleted', deletedForOwner?.roomId === doomedId);
+check(
+  'второй участник получил room:deleted без перезагрузки',
+  deletedForGuest?.roomId === doomedId,
 );
 check(
   'удалённая личка пропала из списка у обоих',
@@ -427,7 +768,7 @@ check(
   `код ${reopens.status}`,
 );
 
-for (const connection of [aliceSocket, bobSocket, anon]) {
+for (const connection of [aliceSocket, bobSocket, anon, daveSocket]) {
   connection.socket?.close();
 }
 

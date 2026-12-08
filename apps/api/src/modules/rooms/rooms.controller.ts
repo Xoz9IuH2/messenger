@@ -74,6 +74,8 @@ export class RoomsController {
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentUser() user: AuthUser,
   ): Promise<void> {
+    // Рассылку room:deleted делает ChatGateway: он слушает внутреннее
+    // событие и сам отправляет его всем участникам комнаты.
     await this.roomsService.deleteRoom(id, user.id);
   }
 }

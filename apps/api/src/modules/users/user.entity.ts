@@ -1,4 +1,4 @@
-import { Column, CreateDateColumn, Entity, PrimaryGeneratedColumn } from 'typeorm';
+import { Column, CreateDateColumn, Entity, Index, PrimaryGeneratedColumn } from 'typeorm';
 
 @Entity('users')
 export class User {
@@ -18,6 +18,36 @@ export class User {
 
   @Column()
   passwordHash!: string;
+
+  /**
+   * sha256 от `v1:<соль>:<нормализованный номер>` в hex.
+   * Открытый номер не хранится нигде. NULL — телефон ещё не задан.
+   * UNIQUE допускает много NULL, поэтому индекс не мешает пользователям
+   * без телефона.
+   */
+  @Index('UQ_users_phoneHash', { unique: true })
+  @Column({ type: 'varchar', nullable: true })
+  phoneHash!: string | null;
+
+  /**
+   * Email в том виде, как его ввёл пользователь. NULL — email ещё не привязан,
+   * поэтому старые аккаунты продолжают работать после миграции.
+   */
+  @Column({ type: 'varchar', length: 254, nullable: true })
+  email!: string | null;
+
+  /** Email в нижнем регистре: по нему ищем и проверяем уникальность. */
+  @Index('UQ_users_emailLower', { unique: true })
+  @Column({ type: 'varchar', length: 254, nullable: true })
+  emailLower!: string | null;
+
+  /**
+   * Версия сессии. Входит в JWT и проверяется в guard'е и в WebSocket.
+   * После сброса пароля версия увеличивается — все старые токены сразу
+   * перестают действовать, а не «доживают» до истечения срока.
+   */
+  @Column({ type: 'integer', default: 0 })
+  tokenVersion!: number;
 
   @CreateDateColumn({ type: 'timestamptz' })
   createdAt!: Date;

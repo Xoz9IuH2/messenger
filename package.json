@@ -7,7 +7,8 @@
     "node": ">=20"
   },
   "scripts": {
-    "build": "pnpm --filter @messenger/shared --filter @messenger/api --filter @messenger/web build",
+    "build": "pnpm -r build",
+    "test": "pnpm -r test",
     "lint": "eslint .",
     "format": "prettier --write .",
     "dev:api": "pnpm --filter @messenger/api start:dev",

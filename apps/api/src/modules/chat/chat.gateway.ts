@@ -13,12 +13,20 @@ import {
   Limits,
   WsEvents,
   type AuthUser,
+  type RoomDeletedPayload,
   type SendMessagePayload,
   type WsError,
 } from '@messenger/shared';
 import { Server, Socket } from 'socket.io';
+import { OnEvent } from '@nestjs/event-emitter';
+import {
+  SESSIONS_REVOKED_EVENT,
+  type SessionsRevokedEvent,
+} from '../../common/events.js';
 import { MessagesService } from '../messages/messages.service.js';
-import { RoomsService } from '../rooms/rooms.service.js';
+import { ROOM_DELETED_EVENT, RoomsService, type RoomDeletedEvent } from '../rooms/rooms.service.js';
+import { UsersService } from '../users/users.service.js';
+import { PresenceService } from './presence.service.js';
 
 /**
  * WebSocket-шлюз чата.
@@ -27,7 +35,8 @@ import { RoomsService } from '../rooms/rooms.service.js';
  * - без валидного JWT рукопожатие не проходит: клиент вообще не подключается;
  * - authorId берётся только из токена, клиент его не подставляет;
  * - писать и подписываться можно только в чатах, где ты участник;
- * - новое сообщение сначала сохраняется в БД и только потом рассылается.
+ * - новое сообщение сначала сохраняется в БД и только потом рассылается;
+ * - presence считается по сокетам: несколько устройств — один онлайн.
  */
 @WebSocketGateway({ cors: { origin: '*' } })
 export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
@@ -37,6 +46,8 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     private readonly jwt: JwtService,
     private readonly roomsService: RoomsService,
     private readonly messagesService: MessagesService,
+    private readonly presence: PresenceService,
+    private readonly users: UsersService,
   ) {}
 
   @WebSocketServer()
@@ -47,14 +58,26 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
    * до handleConnection, клиент получает connect_error, а не connect.
    */
   afterInit(server: Server): void {
+    this.presence.attach(server);
     server.use(async (socket, next) => {
       const token = readToken(socket);
       if (!token) {
         return next(new Error('unauthorized: нужен токен'));
       }
       try {
-        const payload = await this.jwt.verifyAsync<{ sub: string; username: string }>(token);
-        socket.data.user = { id: payload.sub, username: payload.username } satisfies AuthUser;
+        const payload = await this.jwt.verifyAsync<{
+          sub: string;
+          username: string;
+          tokenVersion?: number;
+        }>(token);
+        // Та же проверка, что в JwtAuthGuard: после сброса пароля старые
+        // сокет-токены не должны подключаться. Токены без поля (выданы до
+        // выкатки) считаем версией 0.
+        const user = await this.users.findById(payload.sub);
+        if (!user || (payload.tokenVersion ?? 0) !== user.tokenVersion) {
+          return next(new Error('unauthorized: сессия устарела, войдите заново'));
+        }
+        socket.data.user = { id: user.id, username: user.username } satisfies AuthUser;
         next();
       } catch {
         next(new Error('unauthorized: токен невалиден или истёк'));
@@ -68,10 +91,18 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       // Сюда не дойдём: middleware выше уже отсекает всё без токена.
       return;
     }
+    // Личная комната: по ней после сброса пароля закрываются все сокеты
+    // пользователя, включая те, что ещё не вошли ни в один чат.
+    await client.join(userRoom(user.id));
     this.logger.log(`Подключился ${user.username} (${client.id})`);
   }
 
   handleDisconnect(client: Socket): void {
+    const user = readUser(client);
+    if (user) {
+      // Presence сам разберётся с grace-периодом и разошлёт offline.
+      this.presence.disconnect(client, user);
+    }
     this.logger.log(`Отключился ${client.id}`);
   }
 
@@ -95,6 +126,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     }
 
     await client.join(roomId);
+    this.presence.join(client, user, roomId);
   }
 
   @SubscribeMessage(WsEvents.RoomLeave)
@@ -103,8 +135,13 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     @ConnectedSocket() client: Socket,
   ): Promise<void> {
     const roomId = readRoomId(body);
-    if (roomId) {
-      await client.leave(roomId);
+    if (!roomId) {
+      return;
+    }
+    await client.leave(roomId);
+    const user = readUser(client);
+    if (user) {
+      this.presence.leave(client, user, roomId);
     }
   }
 
@@ -148,6 +185,36 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
   private fail(client: Socket, code: WsError['code'], message: string): void {
     client.emit(WsEvents.Error, { code, message } satisfies WsError);
   }
+
+  /**
+   * Комнату удалили через REST: шлём room:deleted всем, кто сидел
+   * в сокет-комнате. Второй участник лички чистит список без перезагрузки.
+   */
+  @OnEvent(ROOM_DELETED_EVENT)
+  handleRoomDeleted(event: RoomDeletedEvent): void {
+    // Сначала забываем присутствие, потом шлём room:deleted: иначе таймер
+    // offline может выстрелить уже после удаления комнаты.
+    this.presence.forgetRoom(event.roomId);
+    const payload = { roomId: event.roomId } satisfies RoomDeletedPayload;
+    this.server.to(event.roomId).emit(WsEvents.RoomDeleted, payload);
+    this.logger.log(`Комната удалена: ${event.roomId}`);
+  }
+
+  /**
+   * Пароль сброшен: закрываем все сокеты пользователя. HTTP-запросы уже
+   * отсекаются по tokenVersion, а открытый сокет без этого продолжал бы
+   * получать сообщения. handleDisconnect сам снимет presence и разошлёт offline.
+   */
+  @OnEvent(SESSIONS_REVOKED_EVENT)
+  handleSessionsRevoked(event: SessionsRevokedEvent): void {
+    this.server?.in(userRoom(event.userId)).disconnectSockets(true);
+    this.logger.log(`Сессии отозваны, сокеты закрыты: ${event.userId}`);
+  }
+}
+
+/** Личная комната пользователя: нужна для принудительного отключения сокетов. */
+function userRoom(userId: string): string {
+  return `user:${userId}`;
 }
 
 function readToken(socket: Socket): string | null {

@@ -4,6 +4,11 @@ export class InitialSchema1791281923940 implements MigrationInterface {
   name = 'InitialSchema1791281923940';
 
   public async up(queryRunner: QueryRunner): Promise<void> {
+    // uuid_generate_v4() ниже требует расширения. На уже развёрнутой базе
+    // оно есть, а на чистой (CI, новый VPS) миграция без этой строки падает.
+    // IF NOT EXISTS делает строку безопасной для повторного запуска.
+    await queryRunner.query(`CREATE EXTENSION IF NOT EXISTS "uuid-ossp"`);
+
     await queryRunner.query(`CREATE TYPE "public"."rooms_type_enum" AS ENUM('general', 'private')`);
     await queryRunner.query(
       `CREATE TABLE "rooms" ("id" uuid NOT NULL DEFAULT uuid_generate_v4(), "type" "public"."rooms_type_enum" NOT NULL, "name" character varying, "createdById" uuid, "createdAt" TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(), "deletedAt" TIMESTAMP WITH TIME ZONE, CONSTRAINT "PK_0368a2d7c215f2d0458a54933f2" PRIMARY KEY ("id"))`,

@@ -4,11 +4,11 @@
  */
 
 // Нормализация телефона, соль и версия протокола хэширования контактов.
-export * from './phone';
+export * from './phone.js';
 
 // Общие чистые помощники для фронтенда (web + mobile).
-export * from './format';
-export * from './chat';
+export * from './format.js';
+export * from './chat.js';
 
 // --- Пользователь ---
 export interface User {
@@ -197,7 +197,27 @@ export const Limits = {
   contactsMaxHashes: 1000,
   /** Синхронизация контактов аккаунта: не больше 1000 id за раз. */
   contactsSyncMax: 1000,
+  /** Email: максимум по RFC — 64 символа локальной части + домен. */
+  emailMax: 254,
 } as const;
+
+// --- Восстановление доступа по email ---
+
+/** Тело запроса на отправку письма со ссылкой для сброса пароля. */
+export interface ForgotPasswordRequest {
+  email: string;
+}
+
+/** Тело запроса на смену пароля по токену из письма. */
+export interface ResetPasswordRequest {
+  token: string;
+  password: string;
+}
+
+/** Привязка/смена email текущего пользователя (только под JWT). */
+export interface SetEmailRequest {
+  email: string;
+}
 
 // --- Ответы API ---
 export interface LoginResponse {
