@@ -24,7 +24,7 @@ apps/api
       auth/      регистрация, логин, JWT, сброс пароля по email
       users/     поиск людей, телефон (только хэш), email, импорт контактов
       rooms/     общая комната, лички, группы, участники, удаление
-      messages/  история и удаление сообщений
+      messages/  история, ответы, правка и удаление сообщений
       chat/      Socket.IO-шлюз и presence
       push/      push-токены и отправка в FCM
       health/    GET /health
@@ -153,6 +153,7 @@ pnpm --filter @messenger/api smoke   # API должен быть запущен
 | `POST`   | `/rooms/:id/members`             | добавить в группу (только владелец)                   |
 | `DELETE` | `/rooms/:id/members/:userId`     | выход или кик владельцем                              |
 | `GET`    | `/rooms/:id/messages`            | история, `limit` и `before`                           |
+| `PATCH`  | `/rooms/:id/messages/:messageId` | правка своего сообщения, ставит `editedAt`            |
 | `DELETE` | `/rooms/:id/messages/:messageId` | удаление автором или владельцем                       |
 | `POST`   | `/push-tokens`                   | привязать/перепривязать устройство                    |
 | `GET`    | `/push-tokens`                   | мои устройства без сырых токенов                      |
@@ -169,6 +170,7 @@ pnpm --filter @messenger/api smoke   # API должен быть запущен
 | `room:leave`      | клиент → сервер  | `roomId`                          |
 | `message:send`    | клиент → сервер  | `SendMessagePayload`              |
 | `message:new`     | сервер → комната | `Message`                         |
+| `message:updated` | сервер → комната | `Message` (после правки)          |
 | `room:deleted`    | сервер → комната | `RoomDeletedPayload`              |
 | `room:updated`    | сервер → клиент  | `RoomUpdatedPayload` (личная комната каждого затронутого) |
 | `presence:update` | сервер → комната | `ChatPresencePayload`             |
@@ -413,6 +415,24 @@ export interface ChatPresencePayload {
 Веб и мобильный клиенты умеют создавать группу (диалог с названием и
 списком участников) и управлять ею из карточки группы: участники с ролями,
 переименование, добавление, кик и выход.
+
+## Ответы и редактирование
+
+- **Ответ.** `message:send` принимает `replyToId`. Сервер сохраняет снимок
+  цитаты (`replyToId`, `replyToAuthorUsername`, `replyToText`), поэтому цитата
+  переживает удаление и правку исходного сообщения. Превью обрезается до
+  `Limits.replyPreviewMax` (160 символов), иначе ответ на «полотно» раздувал бы
+  каждую выдачу истории. Клиент получает `Message.replyTo`
+  (`{ id, authorUsername, text }`). Ответ на сообщение из другой комнаты
+  отклоняется.
+- **Правка.** `PATCH /rooms/:roomId/messages/:messageId` с `{ text }` меняет
+  текст только своего сообщения (иначе 403), проставляет `editedAt` и рассылает
+  `message:updated` (`Message`) в сокет-комнату чата. Тот же `trim` и лимит
+  `1..messageMax`, что и при отправке.
+
+Клиенты показывают ответ блоком-цитатой, а правку помечают «изменено». В
+композере появляется строка контекста («Ответ @user» / «Изменение сообщения»)
+с отменой (кнопка или Escape).
 
 ## CI
 

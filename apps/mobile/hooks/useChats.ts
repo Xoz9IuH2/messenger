@@ -39,6 +39,10 @@ export interface ChatMessage {
   outgoing: boolean;
   authorUsername: string;
   date?: string;
+  /** Цитата ответа (снимок) или null, если это не ответ. */
+  replyTo: { id: string; authorUsername: string; text: string } | null;
+  /** true, если сообщение меняли — показываем пометку. */
+  edited: boolean;
   /** Оптимистично показано, ждём подтверждения сервером. */
   pending?: boolean;
   /** Отправка не удалась — можно повторить тапом. */
@@ -53,9 +57,10 @@ export interface ChatMessagesState {
   hasMore: boolean;
   error: string | null;
   deleted: boolean;
-  sendMessage: (text: string) => void;
+  sendMessage: (text: string, replyTo?: ChatMessage | null) => void;
   retryMessage: (id: string) => void;
   loadOlder: () => Promise<void>;
+  editMessage: (id: string, text: string) => Promise<void>;
   deleteMessage: (id: string) => Promise<void>;
   reload: () => void;
 }
@@ -104,6 +109,14 @@ function toChatMessage(m: Message, myUserId: string): ChatMessage {
     time: formatTime(m.createdAt),
     outgoing: m.authorId === myUserId,
     authorUsername: m.authorUsername,
+    replyTo: m.replyTo
+      ? {
+          id: m.replyTo.id,
+          authorUsername: m.replyTo.authorUsername,
+          text: m.replyTo.text,
+        }
+      : null,
+    edited: m.editedAt !== null,
   };
 }
 
@@ -282,6 +295,8 @@ export function useChats(): ChatState {
 
 interface PendingEntry {
   text: string;
+  /** id сообщения-родителя, если это ответ. */
+  replyToId?: string;
   /** Уже ушло в сокет — не повторяем при реконнекте, чтобы не задвоить. */
   emitted: boolean;
 }
@@ -330,14 +345,18 @@ export function useChatMessages(chatId: string): ChatMessagesState {
     if (!socket || !socket.connected) return;
     for (const entry of pendingRef.current.values()) {
       if (entry.emitted) continue;
-      const payload: SendMessagePayload = { roomId: chatId, text: entry.text };
+      const payload: SendMessagePayload = {
+        roomId: chatId,
+        text: entry.text,
+        replyToId: entry.replyToId,
+      };
       socket.emit(WsEvents.MessageSend, payload);
       entry.emitted = true;
     }
   }, [chatId]);
 
   const sendMessage = useCallback(
-    (text: string) => {
+    (text: string, replyTo?: ChatMessage | null) => {
       const trimmed = text.trim();
       if (!trimmed) return;
       tempCounter += 1;
@@ -348,9 +367,21 @@ export function useChatMessages(chatId: string): ChatMessagesState {
         time: formatTime(new Date().toISOString()),
         outgoing: true,
         authorUsername: myNameRef.current,
+        replyTo: replyTo
+          ? {
+              id: replyTo.id,
+              authorUsername: replyTo.authorUsername,
+              text: truncateReply(replyTo.text),
+            }
+          : null,
+        edited: false,
         pending: true,
       };
-      pendingRef.current.set(tempId, { text: trimmed, emitted: false });
+      pendingRef.current.set(tempId, {
+        text: trimmed,
+        replyToId: replyTo?.id,
+        emitted: false,
+      });
       applyMessages((prev) => [...prev, optimistic]);
       flushPending();
     },
@@ -362,7 +393,11 @@ export function useChatMessages(chatId: string): ChatMessagesState {
     (id: string) => {
       const msg = messagesRef.current.find((m) => m.id === id);
       if (!msg) return;
-      pendingRef.current.set(id, { text: msg.text, emitted: false });
+      pendingRef.current.set(id, {
+        text: msg.text,
+        replyToId: msg.replyTo?.id,
+        emitted: false,
+      });
       applyMessages((prev) =>
         prev.map((m) =>
           m.id === id ? { ...m, pending: true, failed: false } : m,
@@ -371,6 +406,28 @@ export function useChatMessages(chatId: string): ChatMessagesState {
       flushPending();
     },
     [applyMessages, flushPending],
+  );
+
+  /** Изменить текст своего сообщения. */
+  const editMessage = useCallback(
+    async (id: string, text: string) => {
+      const trimmed = text.trim();
+      if (!trimmed) return;
+      const backup = messagesRef.current;
+      applyMessages((prev) =>
+        prev.map((m) => (m.id === id ? { ...m, text: trimmed, edited: true } : m)),
+      );
+      try {
+        await apiRequest<Message>(`/rooms/${chatId}/messages/${id}`, {
+          method: 'PATCH',
+          body: { text: trimmed },
+        });
+      } catch (e: unknown) {
+        applyMessages(() => backup);
+        setError(errorMessage(e, 'Не удалось изменить сообщение'));
+      }
+    },
+    [applyMessages, chatId],
   );
 
   /** Удалить сообщение (мягко, на сервере — только своё). */
@@ -478,9 +535,18 @@ export function useChatMessages(chatId: string): ChatMessagesState {
         setDeleted(true);
       };
 
+      const handleUpdated = (m: Message) => {
+        if (!mounted || m.roomId !== chatId) return;
+        if (!messagesRef.current.some((x) => x.id === m.id)) return;
+        applyMessages((prev) =>
+          prev.map((x) => (x.id === m.id ? toChatMessage(m, myIdRef.current) : x)),
+        );
+      };
+
       socket.on(WsEvents.MessageNew, handleNew);
       socket.on(WsEvents.Error, handleError);
       socket.on(WsEvents.RoomDeleted, handleDeleted);
+      socket.on(WsEvents.MessageUpdated, handleUpdated);
 
       // Досылаем то, что не успело уйти, и повторяем после реконнекта.
       flushPending();
@@ -489,6 +555,7 @@ export function useChatMessages(chatId: string): ChatMessagesState {
         socket.off(WsEvents.MessageNew, handleNew);
         socket.off(WsEvents.Error, handleError);
         socket.off(WsEvents.RoomDeleted, handleDeleted);
+        socket.off(WsEvents.MessageUpdated, handleUpdated);
         detachSocket = null;
       };
     };
@@ -562,7 +629,15 @@ export function useChatMessages(chatId: string): ChatMessagesState {
     sendMessage,
     retryMessage,
     loadOlder,
+    editMessage,
     deleteMessage,
     reload,
   };
+}
+
+/** Текст цитаты для оптимистичного превью: тот же предел, что и на сервере. */
+function truncateReply(text: string): string {
+  return text.length > Limits.replyPreviewMax
+    ? `${text.slice(0, Limits.replyPreviewMax - 1)}…`
+    : text;
 }

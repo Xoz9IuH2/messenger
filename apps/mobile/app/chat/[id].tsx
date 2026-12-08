@@ -8,6 +8,7 @@ import {
   ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
+  Alert,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
 } from 'react-native';
@@ -47,6 +48,7 @@ export default function ChatScreen() {
     sendMessage,
     retryMessage,
     loadOlder,
+    editMessage,
     deleteMessage,
     reload,
   } = useChatMessages(String(id));
@@ -57,6 +59,8 @@ export default function ChatScreen() {
   const [atBottom, setAtBottom] = useState(true);
   const [unread, setUnread] = useState(0);
   const [pendingDelete, setPendingDelete] = useState<ChatMessage | null>(null);
+  const [replyTo, setReplyTo] = useState<ChatMessage | null>(null);
+  const [editing, setEditing] = useState<ChatMessage | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [groupOpen, setGroupOpen] = useState(false);
   const prevCountRef = useRef(0);
@@ -98,10 +102,55 @@ export default function ChatScreen() {
     setUnread(0);
   }, []);
 
+  const cancelContext = useCallback(() => {
+    setReplyTo(null);
+    setEditing(null);
+  }, []);
+
+  const startReply = useCallback((m: ChatMessage) => {
+    setEditing(null);
+    setReplyTo(m);
+  }, []);
+
+  const startEdit = useCallback((m: ChatMessage) => {
+    setReplyTo(null);
+    setEditing(m);
+  }, []);
+
   const handleSend = (text: string) => {
-    sendMessage(text);
+    if (editing) {
+      void editMessage(editing.id, text);
+      setEditing(null);
+    } else {
+      sendMessage(text, replyTo);
+      setReplyTo(null);
+    }
     requestAnimationFrame(() => scrollToBottom());
   };
+
+  /** Долгий тап по сообщению: ответить, а для своих — изменить/удалить. */
+  const openActions = useCallback(
+    (m: ChatMessage) => {
+      if (m.pending || m.failed) return;
+      type Btn = {
+        text: string;
+        onPress?: () => void;
+        style?: 'default' | 'cancel' | 'destructive';
+      };
+      const buttons: Btn[] = [{ text: 'Ответить', onPress: () => startReply(m) }];
+      if (m.outgoing) {
+        buttons.push({ text: 'Изменить', onPress: () => startEdit(m) });
+        buttons.push({
+          text: 'Удалить',
+          style: 'destructive',
+          onPress: () => setPendingDelete(m),
+        });
+      }
+      buttons.push({ text: 'Отмена', style: 'cancel' });
+      Alert.alert('Сообщение', undefined, buttons);
+    },
+    [startEdit, startReply],
+  );
 
   const handleScroll = useCallback(
     (e: NativeSyntheticEvent<NativeScrollEvent>) => {
@@ -223,14 +272,12 @@ export default function ChatScreen() {
                   time={item.time}
                   outgoing={item.outgoing}
                   authorUsername={item.authorUsername}
+                  replyTo={item.replyTo}
+                  edited={item.edited}
                   pending={item.pending}
                   failed={item.failed}
                   onRetry={() => retryMessage(item.id)}
-                  onLongPress={
-                    item.outgoing && !item.pending && !item.failed
-                      ? () => setPendingDelete(item)
-                      : undefined
-                  }
+                  onLongPress={() => openActions(item)}
                 />
               )}
               contentContainerStyle={styles.list}
@@ -280,7 +327,20 @@ export default function ChatScreen() {
           </View>
         )}
 
-        <MessageInput onSend={handleSend} />
+        <MessageInput
+          onSend={handleSend}
+          contextTitle={
+            editing
+              ? 'Изменение сообщения'
+              : replyTo
+                ? `Ответ @${replyTo.authorUsername}`
+                : null
+          }
+          contextText={editing ? editing.text : replyTo?.text ?? null}
+          onCancelContext={cancelContext}
+          draftKey={editing ? `edit:${editing.id}` : null}
+          draftText={editing?.text}
+        />
       </KeyboardAvoidingView>
 
       <ConfirmModal

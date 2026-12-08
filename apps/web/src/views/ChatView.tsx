@@ -34,11 +34,14 @@ export function ChatView() {
     send,
     retry,
     loadOlder,
+    edit,
     remove,
     reload,
   } = useChatMessages(activeRoom?.id ?? null);
   const [text, setText] = useState('');
   const [pendingDelete, setPendingDelete] = useState<UiMessage | null>(null);
+  const [replyTo, setReplyTo] = useState<UiMessage | null>(null);
+  const [editing, setEditing] = useState<UiMessage | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [groupOpen, setGroupOpen] = useState(false);
   const [atBottom, setAtBottom] = useState(true);
@@ -74,6 +77,27 @@ export function ChatView() {
     }
   }, [messages]);
 
+  // Смена чата сбрасывает контекст ответа/редактирования и черновик.
+  useEffect(() => {
+    setReplyTo(null);
+    setEditing(null);
+    setText('');
+  }, [activeRoom?.id]);
+
+  const cancelContext = () => {
+    setReplyTo(null);
+    if (editing) setText('');
+    setEditing(null);
+  };
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') cancelContext();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
+
   if (!activeRoom) {
     return (
       <div className="chat-empty">
@@ -99,9 +123,26 @@ export function ChatView() {
   function submit(event: FormEvent) {
     event.preventDefault();
     if (!trimmed) return;
-    send(trimmed);
+    if (editing) {
+      void edit(editing.id, trimmed);
+      setEditing(null);
+    } else {
+      send(trimmed, replyTo);
+      setReplyTo(null);
+    }
     setText('');
     scrollToBottom();
+  }
+
+  function startReply(m: UiMessage) {
+    setEditing(null);
+    setReplyTo(m);
+  }
+
+  function startEdit(m: UiMessage) {
+    setReplyTo(null);
+    setEditing(m);
+    setText(m.text);
   }
 
   function scrollToBottom() {
@@ -237,6 +278,14 @@ export function ChatView() {
                       @{m.authorUsername}
                     </div>
                   ) : null}
+                  {m.replyTo ? (
+                    <div className="msg-reply">
+                      <span className="msg-reply-author">
+                        @{m.replyTo.authorUsername}
+                      </span>
+                      <span className="msg-reply-text">{m.replyTo.text}</span>
+                    </div>
+                  ) : null}
                   <div>{m.text}</div>
                   <span className="msg-time">
                     {m.pending ? (
@@ -253,19 +302,48 @@ export function ChatView() {
                         </button>
                       </>
                     ) : (
-                      formatTime(m.createdAt)
+                      <>
+                        {formatTime(m.createdAt)}
+                        {m.editedAt ? (
+                          <span className="msg-edited"> · изменено</span>
+                        ) : null}
+                      </>
                     )}
                   </span>
-                  {mine && !m.pending && !m.failed ? (
-                    <button
-                      type="button"
-                      className="msg-delete"
-                      title="Удалить сообщение"
-                      aria-label="Удалить сообщение"
-                      onClick={() => setPendingDelete(m)}
-                    >
-                      <i className="fas fa-trash" />
-                    </button>
+                  {!m.pending && !m.failed ? (
+                    <div className="msg-actions">
+                      <button
+                        type="button"
+                        className="msg-action"
+                        title="Ответить"
+                        aria-label="Ответить"
+                        onClick={() => startReply(m)}
+                      >
+                        <i className="fas fa-reply" />
+                      </button>
+                      {mine ? (
+                        <>
+                          <button
+                            type="button"
+                            className="msg-action"
+                            title="Изменить"
+                            aria-label="Изменить сообщение"
+                            onClick={() => startEdit(m)}
+                          >
+                            <i className="fas fa-pen" />
+                          </button>
+                          <button
+                            type="button"
+                            className="msg-action msg-delete"
+                            title="Удалить сообщение"
+                            aria-label="Удалить сообщение"
+                            onClick={() => setPendingDelete(m)}
+                          >
+                            <i className="fas fa-trash" />
+                          </button>
+                        </>
+                      ) : null}
+                    </div>
                   ) : null}
                 </div>
               );
@@ -290,12 +368,36 @@ export function ChatView() {
         </button>
       ) : null}
 
+      {replyTo || editing ? (
+        <div className="composer-context">
+          <div className="composer-context-body">
+            <span className="composer-context-title">
+              {editing
+                ? 'Изменение сообщения'
+                : `Ответ @${replyTo?.authorUsername ?? ''}`}
+            </span>
+            <span className="composer-context-text">
+              {editing ? editing.text : replyTo?.text}
+            </span>
+          </div>
+          <button
+            type="button"
+            className="composer-context-cancel"
+            aria-label="Отменить"
+            title="Отменить"
+            onClick={cancelContext}
+          >
+            <i className="fas fa-times" />
+          </button>
+        </div>
+      ) : null}
+
       <form className="chat-input-area" onSubmit={submit}>
         <div className="composer-field">
           <input
             value={text}
             onChange={(e) => setText(e.target.value)}
-            placeholder="Сообщение..."
+            placeholder={editing ? 'Изменить сообщение...' : 'Сообщение...'}
             aria-label="Сообщение"
             maxLength={Limits.messageMax}
           />

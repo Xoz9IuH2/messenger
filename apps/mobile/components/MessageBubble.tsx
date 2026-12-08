@@ -9,6 +9,10 @@ interface Props {
   time: string;
   outgoing: boolean;
   authorUsername?: string;
+  /** Снимок сообщения, на которое отвечают. */
+  replyTo?: { authorUsername: string; text: string } | null;
+  /** true — сообщение меняли, показываем пометку. */
+  edited?: boolean;
   /** Показано оптимистично, ждём подтверждения сервером. */
   pending?: boolean;
   /** Отправка не удалась — тап повторяет. */
@@ -22,6 +26,8 @@ export function MessageBubble({
   time,
   outgoing,
   authorUsername,
+  replyTo,
+  edited,
   pending,
   failed,
   onRetry,
@@ -57,11 +63,42 @@ export function MessageBubble({
             failed && styles.failedBubble,
           ]}
         >
+          {replyTo ? (
+            <View
+              style={[
+                styles.reply,
+                outgoing ? styles.replyOut : styles.replyIn,
+              ]}
+            >
+              <Text
+                style={[styles.replyAuthor, outgoing ? styles.outText : styles.inText]}
+                numberOfLines={1}
+              >
+                @{replyTo.authorUsername}
+              </Text>
+              <Text
+                style={[
+                  styles.replyText,
+                  outgoing ? styles.outTime : styles.inTime,
+                ]}
+                numberOfLines={1}
+              >
+                {replyTo.text}
+              </Text>
+            </View>
+          ) : null}
           <Text style={[styles.text, outgoing ? styles.outText : styles.inText]}>
             {text}
           </Text>
           <View style={styles.meta}>
             {status}
+            {edited ? (
+              <Text
+                style={[styles.edited, outgoing ? styles.outTime : styles.inTime]}
+              >
+                изменено
+              </Text>
+            ) : null}
             <Text
               style={[styles.time, outgoing ? styles.outTime : styles.inTime]}
             >
@@ -125,4 +162,15 @@ const stylesFor = (colors: ThemeColors) => StyleSheet.create({
   time: { fontSize: 11 },
   inTime: { color: colors.textMuted },
   outTime: { color: '#ede9fe' },
+  edited: { fontSize: 10, fontStyle: 'italic', opacity: 0.85 },
+  reply: {
+    borderLeftWidth: 3,
+    paddingLeft: 8,
+    marginBottom: 6,
+    gap: 1,
+  },
+  replyIn: { borderLeftColor: colors.primary },
+  replyOut: { borderLeftColor: 'rgba(255,255,255,0.7)' },
+  replyAuthor: { fontSize: 12, fontWeight: '700' },
+  replyText: { fontSize: 12 },
 });

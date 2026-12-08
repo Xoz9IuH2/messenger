@@ -34,11 +34,14 @@ export function MobileChatRoom({ room, onBack }: Props) {
     send,
     retry,
     loadOlder,
+    edit,
     remove,
     reload,
   } = useChatMessages(room.id);
   const [text, setText] = useState('');
   const [pendingDelete, setPendingDelete] = useState<UiMessage | null>(null);
+  const [replyTo, setReplyTo] = useState<UiMessage | null>(null);
+  const [editing, setEditing] = useState<UiMessage | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [atBottom, setAtBottom] = useState(true);
   const [unread, setUnread] = useState(0);
@@ -71,13 +74,43 @@ export function MobileChatRoom({ room, onBack }: Props) {
     }
   }, [messages]);
 
+  // Смена чата сбрасывает контекст ответа/редактирования и черновик.
+  useEffect(() => {
+    setReplyTo(null);
+    setEditing(null);
+    setText('');
+  }, [room.id]);
+
+  function cancelContext() {
+    setReplyTo(null);
+    if (editing) setText('');
+    setEditing(null);
+  }
+
   function submit(event: FormEvent) {
     event.preventDefault();
     const payload = text.trim();
     if (!payload) return;
-    send(payload);
+    if (editing) {
+      void edit(editing.id, payload);
+      setEditing(null);
+    } else {
+      send(payload, replyTo);
+      setReplyTo(null);
+    }
     setText('');
     scrollToBottom();
+  }
+
+  function startReply(m: UiMessage) {
+    setEditing(null);
+    setReplyTo(m);
+  }
+
+  function startEdit(m: UiMessage) {
+    setReplyTo(null);
+    setEditing(m);
+    setText(m.text);
   }
 
   function scrollToBottom() {
@@ -223,6 +256,14 @@ export function MobileChatRoom({ room, onBack }: Props) {
                         @{m.authorUsername}
                       </div>
                     ) : null}
+                    {m.replyTo ? (
+                      <div className="msg-reply">
+                        <span className="msg-reply-author">
+                          @{m.replyTo.authorUsername}
+                        </span>
+                        <span className="msg-reply-text">{m.replyTo.text}</span>
+                      </div>
+                    ) : null}
                     <div>{m.text}</div>
                     <span className="mobile-msg-time">
                       {m.pending ? (
@@ -236,19 +277,48 @@ export function MobileChatRoom({ room, onBack }: Props) {
                           <i className="fas fa-exclamation-circle" /> Повторить
                         </button>
                       ) : (
-                        formatTime(m.createdAt)
+                        <>
+                          {formatTime(m.createdAt)}
+                          {m.editedAt ? (
+                            <span className="msg-edited"> · изменено</span>
+                          ) : null}
+                        </>
                       )}
                     </span>
-                    {mine && !m.pending && !m.failed ? (
-                      <button
-                        type="button"
-                        className="msg-delete"
-                        title="Удалить сообщение"
-                        aria-label="Удалить сообщение"
-                        onClick={() => setPendingDelete(m)}
-                      >
-                        <i className="fas fa-trash" />
-                      </button>
+                    {!m.pending && !m.failed ? (
+                      <div className="msg-actions">
+                        <button
+                          type="button"
+                          className="msg-action"
+                          title="Ответить"
+                          aria-label="Ответить"
+                          onClick={() => startReply(m)}
+                        >
+                          <i className="fas fa-reply" />
+                        </button>
+                        {mine ? (
+                          <>
+                            <button
+                              type="button"
+                              className="msg-action"
+                              title="Изменить"
+                              aria-label="Изменить сообщение"
+                              onClick={() => startEdit(m)}
+                            >
+                              <i className="fas fa-pen" />
+                            </button>
+                            <button
+                              type="button"
+                              className="msg-action msg-delete"
+                              title="Удалить сообщение"
+                              aria-label="Удалить сообщение"
+                              onClick={() => setPendingDelete(m)}
+                            >
+                              <i className="fas fa-trash" />
+                            </button>
+                          </>
+                        ) : null}
+                      </div>
                     ) : null}
                   </div>
                 );
@@ -273,11 +343,35 @@ export function MobileChatRoom({ room, onBack }: Props) {
           </button>
         ) : null}
 
+        {replyTo || editing ? (
+          <div className="composer-context mobile">
+            <div className="composer-context-body">
+              <span className="composer-context-title">
+                {editing
+                  ? 'Изменение сообщения'
+                  : `Ответ @${replyTo?.authorUsername ?? ''}`}
+              </span>
+              <span className="composer-context-text">
+                {editing ? editing.text : replyTo?.text}
+              </span>
+            </div>
+            <button
+              type="button"
+              className="composer-context-cancel"
+              aria-label="Отменить"
+              title="Отменить"
+              onClick={cancelContext}
+            >
+              <i className="fas fa-times" />
+            </button>
+          </div>
+        ) : null}
+
         <form className="mobile-composer" onSubmit={submit}>
           <input
             value={text}
             onChange={(e) => setText(e.target.value)}
-            placeholder="Сообщение..."
+            placeholder={editing ? 'Изменить сообщение...' : 'Сообщение...'}
             aria-label="Сообщение"
             maxLength={Limits.messageMax}
           />

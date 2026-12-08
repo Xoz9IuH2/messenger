@@ -1,4 +1,5 @@
 import {
+  Body,
   Controller,
   Delete,
   Get,
@@ -6,13 +7,14 @@ import {
   HttpStatus,
   Param,
   ParseUUIDPipe,
+  Patch,
   Query,
   UseGuards,
 } from '@nestjs/common';
-import type { AuthUser, MessagePage } from '@messenger/shared';
+import type { AuthUser, Message, MessagePage } from '@messenger/shared';
 import { CurrentUser } from '../../common/auth/current-user.decorator.js';
 import { JwtAuthGuard } from '../../common/auth/jwt-auth.guard.js';
-import { HistoryQueryDto } from './messages.dto.js';
+import { EditMessageDto, HistoryQueryDto } from './messages.dto.js';
 import { MessagesService } from './messages.service.js';
 
 @Controller('rooms/:roomId/messages')
@@ -31,6 +33,17 @@ export class MessagesController {
       limit: query.limit,
       before: query.before,
     });
+  }
+
+  /** Изменить текст своего сообщения. */
+  @Patch(':id')
+  edit(
+    @Param('roomId', ParseUUIDPipe) roomId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: EditMessageDto,
+    @CurrentUser() user: AuthUser,
+  ): Promise<Message> {
+    return this.messagesService.edit(id, roomId, user.id, body.text);
   }
 
   /** Мягкое удаление сообщения: автором или владельцем чата. */

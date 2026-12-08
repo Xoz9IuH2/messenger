@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   View,
   Text,
@@ -22,9 +22,26 @@ const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
 interface Props {
   onSend: (text: string) => void;
+  /** Заголовок строки контекста (ответ/редактирование) или null. */
+  contextTitle?: string | null;
+  /** Текст цитаты в строке контекста. */
+  contextText?: string | null;
+  /** Закрыть контекст (крестик). */
+  onCancelContext?: () => void;
+  /** Ключ-триггер подстановки текста в поле (при редактировании). */
+  draftKey?: string | null;
+  /** Текст, который подставляем при смене draftKey. */
+  draftText?: string;
 }
 
-export function MessageInput({ onSend }: Props) {
+export function MessageInput({
+  onSend,
+  contextTitle,
+  contextText,
+  onCancelContext,
+  draftKey,
+  draftText,
+}: Props) {
   const colors = useThemeColors();
   const styles = useStyles(stylesFor);
   const [text, setText] = useState('');
@@ -32,6 +49,11 @@ export function MessageInput({ onSend }: Props) {
   const animStyle = useAnimatedStyle(() => ({
     transform: [{ scale: scale.value }],
   }));
+
+  // Редактирование: подставляем текст сообщения в поле.
+  useEffect(() => {
+    if (draftKey) setText(draftText ?? '');
+  }, [draftKey, draftText]);
 
   const trimmed = text.trim();
   const disabled = !trimmed;
@@ -48,6 +70,28 @@ export function MessageInput({ onSend }: Props) {
     <KeyboardAvoidingView
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
+      {contextTitle ? (
+        <View style={styles.context}>
+          <View style={styles.contextBody}>
+            <Text style={styles.contextTitle} numberOfLines={1}>
+              {contextTitle}
+            </Text>
+            {contextText ? (
+              <Text style={styles.contextText} numberOfLines={1}>
+                {contextText}
+              </Text>
+            ) : null}
+          </View>
+          <Pressable
+            onPress={onCancelContext}
+            hitSlop={8}
+            style={styles.contextCancel}
+            accessibilityLabel="Отменить"
+          >
+            <Ionicons name="close" size={20} color={colors.textMuted} />
+          </Pressable>
+        </View>
+      ) : null}
       <View style={styles.container}>
         <View style={styles.inputWrap}>
           <TextInput
@@ -90,6 +134,26 @@ export function MessageInput({ onSend }: Props) {
 }
 
 const stylesFor = (colors: ThemeColors) => StyleSheet.create({
+  context: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    backgroundColor: colors.primaryBg,
+    borderTopWidth: 1,
+    borderTopColor: colors.borderColor,
+  },
+  contextBody: { flex: 1, minWidth: 0 },
+  contextTitle: { fontSize: 12, fontWeight: '700', color: colors.primary },
+  contextText: { fontSize: 12, color: colors.textMuted, marginTop: 1 },
+  contextCancel: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   container: {
     flexDirection: 'row',
     alignItems: 'flex-end',

@@ -13,6 +13,7 @@ import {
   Limits,
   WsEvents,
   type AuthUser,
+  type Message,
   type RoomDeletedPayload,
   type RoomUpdatedPayload,
   type SendMessagePayload,
@@ -24,7 +25,11 @@ import {
   SESSIONS_REVOKED_EVENT,
   type SessionsRevokedEvent,
 } from '../../common/events.js';
-import { MessagesService } from '../messages/messages.service.js';
+import {
+  MESSAGE_UPDATED_EVENT,
+  MessagesService,
+  type MessageUpdatedEvent,
+} from '../messages/messages.service.js';
 import {
   ROOM_DELETED_EVENT,
   ROOM_UPDATED_EVENT,
@@ -162,7 +167,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       return;
     }
 
-    const { roomId, text } = readMessage(body);
+    const { roomId, text, replyToId } = readMessage(body);
     if (!roomId) {
       return this.fail(client, 'invalid', 'Ожидается roomId');
     }
@@ -179,11 +184,18 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       return this.fail(client, 'forbidden', 'Ты не участник этого чата');
     }
 
-    const saved = await this.messagesService.create({
-      roomId,
-      authorId: user.id,
-      text: cleanText,
-    });
+    let saved: Message;
+    try {
+      saved = await this.messagesService.create({
+        roomId,
+        authorId: user.id,
+        text: cleanText,
+        replyToId,
+      });
+    } catch {
+      // Снимок ответа не найден или чужой чат — сообщение не сохраняем.
+      return this.fail(client, 'invalid', 'Не удалось ответить на это сообщение');
+    }
 
     // Рассылаем всем в комнате, включая отправителя: id и время приходят с сервера.
     this.server.to(roomId).emit(WsEvents.MessageNew, saved);
@@ -225,6 +237,16 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
   }
 
   /**
+   * Сообщение отредактировали через REST: рассылаем новую версию всем, кто
+   * сидит в сокет-комнате чата, чтобы текст и метка «изменено» обновились без
+   * перезагрузки.
+   */
+  @OnEvent(MESSAGE_UPDATED_EVENT)
+  handleMessageUpdated(event: MessageUpdatedEvent): void {
+    this.server.to(event.roomId).emit(WsEvents.MessageUpdated, event.message);
+  }
+
+  /**
    * Пароль сброшен: закрываем все сокеты пользователя. HTTP-запросы уже
    * отсекаются по tokenVersion, а открытый сокет без этого продолжал бы
    * получать сообщения. handleDisconnect сам снимет presence и разошлёт offline.
@@ -261,13 +283,18 @@ function readRoomId(body: unknown): string | null {
   return null;
 }
 
-function readMessage(body: unknown): { roomId: string | null; text: string } {
+function readMessage(body: unknown): {
+  roomId: string | null;
+  text: string;
+  replyToId?: string;
+} {
   if (!body || typeof body !== 'object') {
     return { roomId: null, text: '' };
   }
-  const { roomId, text } = body as Partial<SendMessagePayload>;
+  const { roomId, text, replyToId } = body as Partial<SendMessagePayload>;
   return {
     roomId: typeof roomId === 'string' ? roomId : null,
     text: typeof text === 'string' ? text : '',
+    replyToId: typeof replyToId === 'string' && replyToId ? replyToId : undefined,
   };
 }

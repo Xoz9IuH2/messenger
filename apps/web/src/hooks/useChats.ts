@@ -206,9 +206,10 @@ export interface UseChatMessages {
   loadingOlder: boolean;
   hasMore: boolean;
   error: string | null;
-  send: (text: string) => void;
+  send: (text: string, replyTo?: Message | null) => void;
   retry: (id: string) => void;
   loadOlder: () => Promise<void>;
+  edit: (id: string, text: string) => Promise<void>;
   remove: (id: string) => Promise<void>;
   reload: () => void;
 }
@@ -223,6 +224,8 @@ export type UiMessage = Message & {
 
 interface PendingEntry {
   text: string;
+  /** id сообщения-родителя, если это ответ (необязательно). */
+  replyToId?: string;
   /** Уже ушло в сокет — не повторяем при реконнекте, чтобы не задвоить. */
   emitted: boolean;
 }
@@ -264,7 +267,11 @@ export function useChatMessages(roomId: string | null): UseChatMessages {
     if (!socket || !socket.connected || !roomId) return;
     for (const entry of pendingRef.current.values()) {
       if (entry.emitted) continue;
-      socket.emit(WsEvents.MessageSend, { roomId, text: entry.text });
+      socket.emit(WsEvents.MessageSend, {
+        roomId,
+        text: entry.text,
+        replyToId: entry.replyToId,
+      });
       entry.emitted = true;
     }
   }, [roomId]);
@@ -281,6 +288,7 @@ export function useChatMessages(roomId: string | null): UseChatMessages {
     let attached = false;
     let handleNew: ((m: Message) => void) | null = null;
     let handleError: ((err: WsError) => void) | null = null;
+    let handleUpdated: ((m: Message) => void) | null = null;
     let detachSocket: (() => void) | null = null;
 
     hasMoreRef.current = false;
@@ -327,8 +335,15 @@ export function useChatMessages(roomId: string | null): UseChatMessages {
         }
       };
 
+      handleUpdated = (m: Message) => {
+        if (!mounted || m.roomId !== roomId) return;
+        if (!messagesRef.current.some((x) => x.id === m.id)) return;
+        applyMessages((prev) => prev.map((x) => (x.id === m.id ? m : x)));
+      };
+
       socket.on(WsEvents.MessageNew, handleNew);
       socket.on(WsEvents.Error, handleError);
+      socket.on(WsEvents.MessageUpdated, handleUpdated);
 
       flushPending();
 
@@ -336,6 +351,7 @@ export function useChatMessages(roomId: string | null): UseChatMessages {
         const s = socketRef.current;
         if (s && handleNew) s.off(WsEvents.MessageNew, handleNew);
         if (s && handleError) s.off(WsEvents.Error, handleError);
+        if (s && handleUpdated) s.off(WsEvents.MessageUpdated, handleUpdated);
         detachSocket = null;
       };
 
@@ -389,7 +405,7 @@ export function useChatMessages(roomId: string | null): UseChatMessages {
   }, [roomId, reloadKey, applyMessages, flushPending]);
 
   const send = useCallback(
-    (text: string) => {
+    (text: string, replyTo?: Message | null) => {
       if (!roomId) return;
       const trimmed = text.trim();
       if (!trimmed) return;
@@ -402,9 +418,21 @@ export function useChatMessages(roomId: string | null): UseChatMessages {
         authorUsername: myNameRef.current,
         text: trimmed,
         createdAt: new Date().toISOString(),
+        editedAt: null,
+        replyTo: replyTo
+          ? {
+              id: replyTo.id,
+              authorUsername: replyTo.authorUsername,
+              text: truncateReply(replyTo.text),
+            }
+          : null,
         pending: true,
       };
-      pendingRef.current.set(tempId, { text: trimmed, emitted: false });
+      pendingRef.current.set(tempId, {
+        text: trimmed,
+        replyToId: replyTo?.id,
+        emitted: false,
+      });
       applyMessages((prev) => [...prev, optimistic]);
       flushPending();
     },
@@ -415,7 +443,11 @@ export function useChatMessages(roomId: string | null): UseChatMessages {
     (id: string) => {
       const msg = messagesRef.current.find((m) => m.id === id);
       if (!msg) return;
-      pendingRef.current.set(id, { text: msg.text, emitted: false });
+      pendingRef.current.set(id, {
+        text: msg.text,
+        replyToId: msg.replyTo?.id,
+        emitted: false,
+      });
       applyMessages((prev) =>
         prev.map((m) =>
           m.id === id ? { ...m, pending: true, failed: false } : m,
@@ -424,6 +456,32 @@ export function useChatMessages(roomId: string | null): UseChatMessages {
       flushPending();
     },
     [applyMessages, flushPending],
+  );
+
+  const edit = useCallback(
+    async (id: string, text: string) => {
+      if (!roomId) return;
+      const trimmed = text.trim();
+      if (!trimmed) return;
+      const backup = messagesRef.current;
+      applyMessages((prev) =>
+        prev.map((m) =>
+          m.id === id ? { ...m, text: trimmed, editedAt: new Date().toISOString() } : m,
+        ),
+      );
+      try {
+        await apiRequest<Message>(`/rooms/${roomId}/messages/${id}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ text: trimmed }),
+        });
+      } catch (err) {
+        applyMessages(() => backup);
+        setError(
+          err instanceof Error ? err.message : 'Не удалось изменить сообщение',
+        );
+      }
+    },
+    [applyMessages, roomId],
   );
 
   const remove = useCallback(
@@ -480,7 +538,15 @@ export function useChatMessages(roomId: string | null): UseChatMessages {
     send,
     retry,
     loadOlder,
+    edit,
     remove,
     reload,
   };
+}
+
+/** Текст цитаты для оптимистичного превью: тот же предел, что и на сервере. */
+function truncateReply(text: string): string {
+  return text.length > Limits.replyPreviewMax
+    ? `${text.slice(0, Limits.replyPreviewMax - 1)}…`
+    : text;
 }

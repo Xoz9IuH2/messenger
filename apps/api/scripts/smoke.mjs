@@ -576,6 +576,9 @@ check(
 // Заходим обоими сокетами в личку, bob пишет — у alice должен появиться счётчик.
 aliceSocket.socket.emit('room:join', directId);
 bobSocket.socket.emit('room:join', directId);
+// Сбрасываем отметку прочтения у bob: сообщения из прошлых прогонов не должны
+// попадать в его счётчик, иначе проверка «своё не считается» недетерминирована.
+await api('POST', `/rooms/${directId}/read`, undefined, bob.token);
 const unreadText = `unread run ${RUN}`;
 const waitUnread = waitForEvent(
   aliceSocket.socket,
@@ -618,6 +621,102 @@ const markReadNoAuth = await api('POST', `/rooms/${directId}/read`);
 check('POST /rooms/:id/read без токена -> 401', markReadNoAuth.status === 401, `код ${markReadNoAuth.status}`);
 const markReadStranger = await api('POST', `/rooms/${directId}/read`, undefined, carol.token);
 check('отметить чужой чат прочитанным нельзя (403)', markReadStranger.status === 403, `код ${markReadStranger.status}`);
+
+// --- Ответы и редактирование (в отдельной группе, чтобы не пачкать личку) ---
+const rtGroup = await api(
+  'POST',
+  '/rooms/group',
+  { name: `reply ${RUN}`, memberUsernames: ['bob'] },
+  alice.token,
+);
+const rtRoomId = rtGroup.body?.id;
+check(
+  'группа для проверки ответов создана',
+  rtGroup.status === 201 && Boolean(rtRoomId),
+  `код ${rtGroup.status}`,
+);
+
+if (rtRoomId) {
+  aliceSocket.socket.emit('room:join', rtRoomId);
+  bobSocket.socket.emit('room:join', rtRoomId);
+  await sleep(150);
+
+  const baseText = `base run ${RUN}`;
+  const basePromise = waitForEvent(
+    bobSocket.socket,
+    'message:new',
+    (m) => m.roomId === rtRoomId && m.text === baseText,
+  );
+  aliceSocket.socket.emit('message:send', { roomId: rtRoomId, text: baseText });
+  const baseMsg = await basePromise;
+  check('базовое сообщение доставлено', baseMsg !== null);
+
+  if (baseMsg) {
+    const editedText = `edited run ${RUN}`;
+    const updatedPromise = waitForEvent(
+      bobSocket.socket,
+      'message:updated',
+      (m) => m.id === baseMsg.id,
+    );
+    const edited = await api(
+      'PATCH',
+      `/rooms/${rtRoomId}/messages/${baseMsg.id}`,
+      { text: editedText },
+      alice.token,
+    );
+    check('PATCH своего сообщения -> 200', edited.status === 200, `код ${edited.status}`);
+    check('в ответе есть editedAt', Boolean(edited.body?.editedAt));
+    const updated = await updatedPromise;
+    check(
+      'bob получил message:updated с новым текстом',
+      updated !== null && updated.text === editedText,
+      `text=${updated?.text}`,
+    );
+
+    const foreignEdit = await api(
+      'PATCH',
+      `/rooms/${rtRoomId}/messages/${baseMsg.id}`,
+      { text: 'hack' },
+      bob.token,
+    );
+    check(
+      'чужое сообщение редактировать нельзя (403)',
+      foreignEdit.status === 403,
+      `код ${foreignEdit.status}`,
+    );
+
+    const badEdit = await api(
+      'PATCH',
+      `/rooms/${rtRoomId}/messages/${baseMsg.id}`,
+      { text: '' },
+      alice.token,
+    );
+    check('пустой текст при правке -> 400', badEdit.status === 400, `код ${badEdit.status}`);
+
+    const replyText = `reply run ${RUN}`;
+    const replyPromise = waitForEvent(
+      bobSocket.socket,
+      'message:new',
+      (m) => m.roomId === rtRoomId && m.text === replyText,
+    );
+    aliceSocket.socket.emit('message:send', {
+      roomId: rtRoomId,
+      text: replyText,
+      replyToId: baseMsg.id,
+    });
+    const replied = await replyPromise;
+    check('ответ на сообщение доставлен по сокету', replied !== null);
+    check(
+      'у ответа сохранён снимок цитаты (id и автор)',
+      replied?.replyTo?.id === baseMsg.id &&
+        replied?.replyTo?.authorUsername === alice.user.username,
+      JSON.stringify(replied?.replyTo),
+    );
+  }
+
+  const cleanupGroup = await api('DELETE', `/rooms/${rtRoomId}`, undefined, alice.token);
+  check('группа для ответов удалена (204)', cleanupGroup.status === 204, `код ${cleanupGroup.status}`);
+}
 
 // --- Групповые чаты ---
 const noAuthGroup = await api('POST', '/rooms/group', { name: 'x', memberUsernames: [] });

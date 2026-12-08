@@ -37,6 +37,19 @@ export class Message {
   editedAt!: Date | null;
 
   /**
+   * Ответ на другое сообщение. Храним и ссылку, и снимок (автор + текст):
+   * цитата не ломается, если исходное сообщение отредактируют или удалят.
+   */
+  @Column({ type: 'uuid', nullable: true })
+  replyToId!: string | null;
+
+  @Column({ type: 'varchar', length: 64, nullable: true })
+  replyToAuthorUsername!: string | null;
+
+  @Column({ type: 'text', nullable: true })
+  replyToText!: string | null;
+
+  /**
    * Мягкое удаление: сообщение исчезает из истории, но запись остаётся в БД.
    * Само удаление ещё не вызывается из UI — но модель уже готова.
    */

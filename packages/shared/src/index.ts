@@ -37,6 +37,19 @@ export interface RegisterRequest extends AuthCredentials {
 }
 
 // --- Сообщение ---
+
+/**
+ * Снимок сообщения, на которое отвечают. Хранится вместе с ответом, поэтому
+ * цитата видна, даже если исходное сообщение позже отредактировали или удалили.
+ */
+export interface MessageReplyPreview {
+  id: string;
+  /** Username автора исходного сообщения на момент ответа. */
+  authorUsername: string;
+  /** Текст исходного сообщения на момент ответа (обрезан до replyPreviewMax). */
+  text: string;
+}
+
 export interface Message {
   id: string;
   roomId: string;
@@ -45,6 +58,10 @@ export interface Message {
   authorUsername: string;
   text: string;
   createdAt: string; // ISO-строка
+  /** ISO-строка, если сообщение редактировали; иначе null. */
+  editedAt: string | null;
+  /** Ответ на другое сообщение (снимок) или null, если это не ответ. */
+  replyTo: MessageReplyPreview | null;
 }
 
 // --- Комната / чат ---
@@ -134,6 +151,8 @@ export interface ContactsSyncPayload {
 export const WsEvents = {
   MessageSend: 'message:send',
   MessageNew: 'message:new',
+  /** Сообщение отредактировали. Payload — Message. */
+  MessageUpdated: 'message:updated',
   RoomJoin: 'room:join',
   RoomLeave: 'room:leave',
   RoomDeleted: 'room:deleted',
@@ -156,6 +175,13 @@ export interface WsError {
 // --- Payload для отправки сообщения (клиент -> сервер) ---
 export interface SendMessagePayload {
   roomId: string;
+  text: string;
+  /** id сообщения, на которое отвечаем (необязательно). */
+  replyToId?: string;
+}
+
+/** Тело `PATCH /rooms/:roomId/messages/:id`: изменить текст своего сообщения. */
+export interface EditMessageRequest {
   text: string;
 }
 
@@ -245,6 +271,8 @@ export const Limits = {
   groupMaxMembers: 100,
   /** За один запрос создания группы можно позвать не больше стольки человек. */
   groupInitialMembersMax: 99,
+  /** Сколько символов исходного сообщения показываем в цитате ответа. */
+  replyPreviewMax: 160,
 } as const;
 
 // --- Восстановление доступа по email ---
