@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { RoomType, type Room } from '@messenger/shared';
 import { useChats } from '../../lib/chats-context';
+import { usePresence } from '../../lib/presence-context';
 import { apiRequest } from '../../lib/api';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { formatPreviewTime, toInitials } from '../../lib/format';
@@ -12,6 +13,7 @@ function roomLabel(room: Room): string {
 
 export function MobileChatsView() {
   const { rooms, setActiveRoom, reload, loading, error } = useChats();
+  const { isOnline } = usePresence();
   const [query, setQuery] = useState('');
   const [pendingDelete, setPendingDelete] = useState<Room | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -97,6 +99,8 @@ export function MobileChatsView() {
           filtered.map((room) => {
             const isGeneral = room.type === RoomType.General;
             const label = roomLabel(room);
+            const peerOnline =
+              !isGeneral && isOnline(room.id, room.peer?.id);
             return (
               <div
                 key={room.id}
@@ -105,7 +109,10 @@ export function MobileChatsView() {
                 role="button"
                 tabIndex={0}
               >
-                <div className="mobile-avatar">{toInitials(label)}</div>
+                <div className="mobile-avatar">
+                  {toInitials(label)}
+                  {peerOnline ? <span className="presence-dot" /> : null}
+                </div>
                 <div className="mobile-row-body">
                   <div className="mobile-row-title">
                     <span className="name">{label}</span>

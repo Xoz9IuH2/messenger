@@ -2,6 +2,7 @@ import { FormEvent, useEffect, useRef, useState } from 'react';
 import { Limits, RoomType } from '@messenger/shared';
 import { useAuth } from '../lib/auth-context';
 import { useChats } from '../lib/chats-context';
+import { usePresence } from '../lib/presence-context';
 import { useChatMessages, type UiMessage } from '../hooks/useChats';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { formatTime, toInitials } from '../lib/format';
@@ -21,6 +22,7 @@ const TOP_THRESHOLD = 48;
 export function ChatView() {
   const { user } = useAuth();
   const { activeRoom } = useChats();
+  const { isOnline } = usePresence();
   const {
     messages,
     loading,
@@ -83,6 +85,10 @@ export function ChatView() {
   }
 
   const label = roomLabel(activeRoom);
+  const isPrivate = activeRoom.type === RoomType.Private;
+  const peerOnline = isPrivate
+    ? isOnline(activeRoom.id, activeRoom.peer?.id)
+    : false;
   const trimmed = text.trim();
   const showCounter = text.length > Limits.messageMax - 500;
 
@@ -133,12 +139,17 @@ export function ChatView() {
   return (
     <div className="chat-open">
       <div className="chat-header">
-        <div className="chat-header-avatar">{toInitials(label)}</div>
+        <div className="chat-header-avatar">
+          {toInitials(label)}
+          {peerOnline ? <span className="presence-dot" /> : null}
+        </div>
         <div className="chat-header-info">
           <h3>{label}</h3>
-          <p>
-            {activeRoom.type === RoomType.Private
-              ? 'личный чат'
+          <p className={isPrivate && peerOnline ? 'online' : undefined}>
+            {isPrivate
+              ? peerOnline
+                ? 'в сети'
+                : 'не в сети'
               : 'общий чат'}
           </p>
         </div>

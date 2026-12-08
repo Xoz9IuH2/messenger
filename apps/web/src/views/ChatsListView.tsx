@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { RoomType, type Room } from '@messenger/shared';
 import { useChats } from '../lib/chats-context';
+import { usePresence } from '../lib/presence-context';
 import { apiRequest } from '../lib/api';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { formatPreviewTime, toInitials } from '../lib/format';
@@ -12,6 +13,7 @@ function roomLabel(room: Room): string {
 
 export function ChatsListView() {
   const { rooms, activeRoom, setActiveRoom, reload, loading, error } = useChats();
+  const { isOnline } = usePresence();
   const [query, setQuery] = useState('');
   const [pendingDelete, setPendingDelete] = useState<Room | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -96,6 +98,8 @@ export function ChatsListView() {
             const isGeneral = room.type === RoomType.General;
             const isActive = activeRoom?.id === room.id;
             const label = roomLabel(room);
+            const peerOnline =
+              !isGeneral && isOnline(room.id, room.peer?.id);
             return (
               <div
                 key={room.id}
@@ -104,7 +108,10 @@ export function ChatsListView() {
                 role="button"
                 tabIndex={0}
               >
-                <div className="list-avatar">{toInitials(label)}</div>
+                <div className="list-avatar">
+                  {toInitials(label)}
+                  {peerOnline ? <span className="presence-dot" /> : null}
+                </div>
                 <div className="list-info">
                   <h4>
                     <span className="name">{label}</span>

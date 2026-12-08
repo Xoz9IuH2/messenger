@@ -1,6 +1,7 @@
 import { FormEvent, useEffect, useRef, useState } from 'react';
 import { Limits, RoomType, type Room } from '@messenger/shared';
 import { useAuth } from '../../lib/auth-context';
+import { usePresence } from '../../lib/presence-context';
 import { useChatMessages, type UiMessage } from '../../hooks/useChats';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { formatTime, toInitials } from '../../lib/format';
@@ -19,6 +20,7 @@ const TOP_THRESHOLD = 48;
 
 export function MobileChatRoom({ room, onBack }: Props) {
   const { user } = useAuth();
+  const { isOnline } = usePresence();
   const {
     messages,
     loading,
@@ -110,6 +112,8 @@ export function MobileChatRoom({ room, onBack }: Props) {
   }
 
   const label = roomLabel(room);
+  const isPrivate = room.type === RoomType.Private;
+  const peerOnline = isPrivate ? isOnline(room.id, room.peer?.id) : false;
   const trimmed = text.trim();
 
   return (
@@ -124,11 +128,18 @@ export function MobileChatRoom({ room, onBack }: Props) {
           >
             <i className="fas fa-chevron-left" />
           </button>
-          <div className="mobile-avatar">{toInitials(label)}</div>
+          <div className="mobile-avatar">
+            {toInitials(label)}
+            {peerOnline ? <span className="presence-dot" /> : null}
+          </div>
           <div className="mobile-chat-header-info">
             <div className="name">{label}</div>
-            <div className="status">
-              {room.type === RoomType.Private ? 'личный чат' : 'общий чат'}
+            <div className={`status ${isPrivate && peerOnline ? 'online' : ''}`}>
+              {isPrivate
+                ? peerOnline
+                  ? 'в сети'
+                  : 'не в сети'
+                : 'общий чат'}
             </div>
           </div>
         </div>

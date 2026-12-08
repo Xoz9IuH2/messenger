@@ -26,7 +26,7 @@ async function request(path, { method = 'GET', token, body } = {}) {
 async function registerAndLogin(username) {
   const register = await request('/auth/register', {
     method: 'POST',
-    body: { username, password: 'secret12' },
+    body: { username, password: 'secret12', email: `${username}@example.com` },
   });
   assert.equal(register.status, 201, `register ${username}`);
   const login = await request('/auth/login', {
@@ -56,7 +56,7 @@ try {
   const carol = await registerAndLogin('carol');
   const duplicate = await request('/auth/register', {
     method: 'POST',
-    body: { username: 'Alice', password: 'secret12' },
+    body: { username: 'Alice', password: 'secret12', email: 'alice-dupe@example.com' },
   });
   assert.equal(duplicate.status, 409);
 

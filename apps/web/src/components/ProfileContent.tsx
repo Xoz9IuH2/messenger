@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { Limits } from '@messenger/shared';
+import { ApiRequestError, apiRequest } from '../lib/api';
 import { useAuth } from '../lib/auth-context';
 import { toInitials } from '../lib/format';
 
@@ -19,6 +21,12 @@ export function ProfileContent({ onOpenSettings }: Props) {
   const { user } = useAuth();
   const [theme, setTheme] = useState<AvatarTheme>('amethyst');
 
+  const [email, setEmail] = useState('');
+  const [emailOpen, setEmailOpen] = useState(false);
+  const [emailStatus, setEmailStatus] = useState<string | null>(null);
+  const [emailError, setEmailError] = useState<string | null>(null);
+  const [emailLoading, setEmailLoading] = useState(false);
+
   const activeColor =
     AVATAR_THEMES.find((t) => t.id === theme)?.color ?? '#7c3aed';
 
@@ -27,6 +35,39 @@ export function ProfileContent({ onOpenSettings }: Props) {
     month: 'long',
     year: 'numeric',
   });
+
+  async function saveEmail() {
+    const cleanEmail = email.trim();
+    if (!cleanEmail || cleanEmail.length > Limits.emailMax) {
+      setEmailError('Введите корректный email');
+      return;
+    }
+
+    setEmailError(null);
+    setEmailLoading(true);
+    try {
+      // PATCH /users/me/email отвечает 204 и не возвращает адрес.
+      await apiRequest<void>('/users/me/email', {
+        method: 'PATCH',
+        body: JSON.stringify({ email: cleanEmail }),
+      });
+      setEmailStatus(cleanEmail);
+      setEmail('');
+      setEmailOpen(false);
+    } catch (err) {
+      if (err instanceof ApiRequestError && err.status === 409) {
+        setEmailError('Этот email уже привязан к другому аккаунту');
+      } else if (err instanceof ApiRequestError && err.status === 400) {
+        setEmailError('Некорректный email');
+      } else {
+        setEmailError(
+          err instanceof Error ? err.message : 'Не удалось привязать email',
+        );
+      }
+    } finally {
+      setEmailLoading(false);
+    }
+  }
 
   return (
     <>
@@ -88,6 +129,62 @@ export function ProfileContent({ onOpenSettings }: Props) {
             <div className="tx-subtitle">{registeredAt}</div>
           </div>
         </div>
+        <div className="tx-row">
+          <div className="tx-icon negative">
+            <i className="fas fa-envelope" />
+          </div>
+          <div className="tx-body">
+            <div className="tx-title">Email</div>
+            <div className="tx-subtitle">
+              {emailStatus ?? 'Нужен для восстановления пароля'}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setEmailError(null);
+              setEmailOpen((open) => !open);
+            }}
+            style={{
+              border: 0,
+              background: 'transparent',
+              color: 'var(--primary)',
+              fontWeight: 600,
+              fontSize: 13,
+              cursor: 'pointer',
+            }}
+          >
+            {emailOpen ? 'Отмена' : emailStatus ? 'Изменить' : 'Привязать'}
+          </button>
+        </div>
+        {emailOpen ? (
+          <div style={{ padding: '0 0 16px' }}>
+            <div className="auth-input">
+              <i className="fas fa-envelope" />
+              <input
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="email@example.com"
+                autoComplete="email"
+                maxLength={Limits.emailMax}
+              />
+            </div>
+            {emailError ? (
+              <div className="banner error" style={{ marginTop: 10 }}>
+                {emailError}
+              </div>
+            ) : null}
+            <button
+              type="button"
+              className="auth-btn"
+              disabled={emailLoading}
+              onClick={() => void saveEmail()}
+            >
+              {emailLoading ? 'Сохраняем…' : 'Привязать email'}
+            </button>
+          </div>
+        ) : null}
         <div
           className="tx-row last"
           onClick={onOpenSettings}
