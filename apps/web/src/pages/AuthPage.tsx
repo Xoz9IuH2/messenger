@@ -124,7 +124,11 @@ export function AuthPage({ mode, onAuthed }: AuthPageProps) {
               maxLength={Limits.passwordMax}
             />
           </div>
-        ) : null}
+        ) : (
+          <div style={{ textAlign: 'right', marginTop: -4, marginBottom: 8 }}>
+            <Link to="/forgot-password">Забыли пароль?</Link>
+          </div>
+        )}
 
         {error ? <div className="banner error">{error}</div> : null}
 
