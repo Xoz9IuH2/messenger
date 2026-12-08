@@ -7,11 +7,15 @@
     "node": ">=20"
   },
   "scripts": {
-    "build": "pnpm -r build",
+    "build": "pnpm --filter @messenger/shared --filter @messenger/api --filter @messenger/web build",
     "test": "pnpm -r test",
     "lint": "eslint .",
     "format": "prettier --write .",
-    "dev:api": "pnpm --filter @messenger/api start:dev"
+    "dev:api": "pnpm --filter @messenger/api start:dev",
+    "dev:web": "pnpm --filter @messenger/web dev",
+    "dev:desktop": "pnpm --filter @messenger/desktop dev",
+    "build:desktop": "pnpm --filter @messenger/desktop build",
+    "test:smoke": "pnpm --filter @messenger/web smoke"
   },
   "devDependencies": {
     "@eslint/js": "^9.0.0",

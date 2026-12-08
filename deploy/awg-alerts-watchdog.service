@@ -1,0 +1,7 @@
+[Unit]
+Description=Watchdog for AmneziaWG alerts tunnel
+After=awg-alerts.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/awg-alerts-check.sh
