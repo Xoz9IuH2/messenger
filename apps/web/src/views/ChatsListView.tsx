@@ -5,6 +5,7 @@ import { usePresence } from '../lib/presence-context';
 import { apiRequest } from '../lib/api';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { CreateGroupDialog } from '../components/CreateGroupDialog';
+import { MessageSearchView } from '../components/MessageSearchView';
 import { formatPreviewTime, toInitials } from '../lib/format';
 
 function roomLabel(room: Room): string {
@@ -30,6 +31,7 @@ export function ChatsListView() {
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [retrying, setRetrying] = useState(false);
   const [groupOpen, setGroupOpen] = useState(false);
+  const [searchMode, setSearchMode] = useState(false);
 
   async function retry() {
     setRetrying(true);
@@ -76,6 +78,20 @@ export function ChatsListView() {
     }
   }
 
+  if (searchMode) {
+    return (
+      <MessageSearchView
+        rooms={rooms}
+        variant="desktop"
+        onOpenRoom={(room) => {
+          setActiveRoom(room);
+          setSearchMode(false);
+        }}
+        onClose={() => setSearchMode(false)}
+      />
+    );
+  }
+
   return (
     <>
       <div className="content-header">
@@ -84,14 +100,25 @@ export function ChatsListView() {
             <h2>Чаты</h2>
             <p>{rooms.length} диалогов</p>
           </div>
-          <button
-            type="button"
-            className="new-group-btn"
-            onClick={() => setGroupOpen(true)}
-          >
-            <i className="fas fa-users" />
-            <span>Группа</span>
-          </button>
+          <div className="content-header-buttons">
+            <button
+              type="button"
+              className="new-group-btn"
+              title="Поиск по сообщениям"
+              aria-label="Поиск по сообщениям"
+              onClick={() => setSearchMode(true)}
+            >
+              <i className="fas fa-search" />
+            </button>
+            <button
+              type="button"
+              className="new-group-btn"
+              onClick={() => setGroupOpen(true)}
+            >
+              <i className="fas fa-users" />
+              <span>Группа</span>
+            </button>
+          </div>
         </div>
         <div className="search-input">
           <i className="fas fa-search" />

@@ -6,10 +6,13 @@ import {
   Index,
   JoinColumn,
   ManyToOne,
+  OneToMany,
   PrimaryGeneratedColumn,
 } from 'typeorm';
 import { Room } from '../rooms/room.entity.js';
 import { User } from '../users/user.entity.js';
+import { Attachment } from '../attachments/attachment.entity.js';
+import { MessageReaction } from './message-reaction.entity.js';
 
 /**
  * Сообщение. Сервер хранит всё, что нужно для истории:
@@ -48,6 +51,27 @@ export class Message {
 
   @Column({ type: 'text', nullable: true })
   replyToText!: string | null;
+
+  /** Вложение сообщения (одно на сообщение) или null. */
+  @Column({ type: 'uuid', nullable: true })
+  attachmentId!: string | null;
+
+  @ManyToOne(() => Attachment, { onDelete: 'SET NULL', nullable: true })
+  @JoinColumn({ name: 'attachmentId' })
+  attachment!: Attachment | null;
+
+  /**
+   * Пересылка. Храним снимок источника: id и username автора исходного
+   * сообщения — чтобы подпись «переслано от» жила даже после удаления источника.
+   */
+  @Column({ type: 'uuid', nullable: true })
+  forwardedFromId!: string | null;
+
+  @Column({ type: 'varchar', length: 64, nullable: true })
+  forwardedFromAuthorUsername!: string | null;
+
+  @OneToMany(() => MessageReaction, (reaction) => reaction.message)
+  reactions!: MessageReaction[];
 
   /**
    * Мягкое удаление: сообщение исчезает из истории, но запись остаётся в БД.

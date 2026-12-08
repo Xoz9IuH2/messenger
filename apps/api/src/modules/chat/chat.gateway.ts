@@ -13,7 +13,6 @@ import {
   Limits,
   WsEvents,
   type AuthUser,
-  type Message,
   type RoomDeletedPayload,
   type RoomUpdatedPayload,
   type SendMessagePayload,
@@ -26,8 +25,10 @@ import {
   type SessionsRevokedEvent,
 } from '../../common/events.js';
 import {
+  MESSAGE_NEW_EVENT,
   MESSAGE_UPDATED_EVENT,
   MessagesService,
+  type MessageNewEvent,
   type MessageUpdatedEvent,
 } from '../messages/messages.service.js';
 import {
@@ -167,13 +168,13 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       return;
     }
 
-    const { roomId, text, replyToId } = readMessage(body);
+    const { roomId, text, replyToId, attachmentId } = readMessage(body);
     if (!roomId) {
       return this.fail(client, 'invalid', 'Ожидается roomId');
     }
 
     const cleanText = text.trim();
-    if (!cleanText) {
+    if (!cleanText && !attachmentId) {
       return this.fail(client, 'invalid', 'Сообщение не может быть пустым');
     }
     if (cleanText.length > Limits.messageMax) {
@@ -184,21 +185,20 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       return this.fail(client, 'forbidden', 'Ты не участник этого чата');
     }
 
-    let saved: Message;
     try {
-      saved = await this.messagesService.create({
+      // Рассылку делает MessagesService событием MESSAGE_NEW_EVENT: так и сокет,
+      // и HTTP-пересылка доходят до получателей одинаково.
+      await this.messagesService.create({
         roomId,
         authorId: user.id,
         text: cleanText,
         replyToId,
+        attachmentId,
       });
     } catch {
-      // Снимок ответа не найден или чужой чат — сообщение не сохраняем.
-      return this.fail(client, 'invalid', 'Не удалось ответить на это сообщение');
+      // Снимок ответа не найден, чужое вложение или чужой чат — не сохраняем.
+      return this.fail(client, 'invalid', 'Не удалось отправить сообщение');
     }
-
-    // Рассылаем всем в комнате, включая отправителя: id и время приходят с сервера.
-    this.server.to(roomId).emit(WsEvents.MessageNew, saved);
   }
 
   private fail(client: Socket, code: WsError['code'], message: string): void {
@@ -247,6 +247,15 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
   }
 
   /**
+   * Новое сообщение (из сокета или пересылка по HTTP): рассылаем всем в комнате,
+   * включая отправителя — id и время приходят с сервера.
+   */
+  @OnEvent(MESSAGE_NEW_EVENT)
+  handleMessageNew(event: MessageNewEvent): void {
+    this.server.to(event.roomId).emit(WsEvents.MessageNew, event.message);
+  }
+
+  /**
    * Пароль сброшен: закрываем все сокеты пользователя. HTTP-запросы уже
    * отсекаются по tokenVersion, а открытый сокет без этого продолжал бы
    * получать сообщения. handleDisconnect сам снимет presence и разошлёт offline.
@@ -287,14 +296,17 @@ function readMessage(body: unknown): {
   roomId: string | null;
   text: string;
   replyToId?: string;
+  attachmentId?: string;
 } {
   if (!body || typeof body !== 'object') {
     return { roomId: null, text: '' };
   }
-  const { roomId, text, replyToId } = body as Partial<SendMessagePayload>;
+  const { roomId, text, replyToId, attachmentId } = body as Partial<SendMessagePayload>;
   return {
     roomId: typeof roomId === 'string' ? roomId : null,
     text: typeof text === 'string' ? text : '',
     replyToId: typeof replyToId === 'string' && replyToId ? replyToId : undefined,
+    attachmentId:
+      typeof attachmentId === 'string' && attachmentId ? attachmentId : undefined,
   };
 }

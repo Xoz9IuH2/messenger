@@ -6,6 +6,7 @@ import { JwtModule } from '@nestjs/jwt';
 import { ThrottlerModule } from '@nestjs/throttler';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AuthModule } from './modules/auth/auth.module.js';
+import { AttachmentsModule } from './modules/attachments/attachments.module.js';
 import { ChatModule } from './modules/chat/chat.module.js';
 import { CryptoModule } from './modules/crypto/crypto.module.js';
 import { HealthModule } from './modules/health/health.module.js';
@@ -64,6 +65,7 @@ import { validateEnv } from './config/env.validation.js';
 
     UsersModule,
     AuthModule,
+    AttachmentsModule,
     RoomsModule,
     MessagesModule,
     ChatModule,

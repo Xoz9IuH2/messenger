@@ -15,6 +15,11 @@ export class ApiRequestError extends Error {
   }
 }
 
+/** Абсолютный адрес файла вложения по относительному `url` из API. */
+export function attachmentUrl(url: string): string {
+  return `${API_URL}${url}`;
+}
+
 /** Через сколько миллисекунд считаем, что сервер не ответил. */
 const REQUEST_TIMEOUT_MS = 15_000;
 

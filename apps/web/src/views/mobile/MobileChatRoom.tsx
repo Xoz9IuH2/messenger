@@ -1,12 +1,15 @@
-import { FormEvent, useEffect, useRef, useState } from 'react';
-import { Limits, RoomType, type Room } from '@messenger/shared';
+import { ChangeEvent, FormEvent, useEffect, useRef, useState } from 'react';
+import { Limits, RoomType, type Attachment, type Room } from '@messenger/shared';
 import { useAuth } from '../../lib/auth-context';
 import { useChats } from '../../lib/chats-context';
 import { usePresence } from '../../lib/presence-context';
 import { useChatMessages, type UiMessage } from '../../hooks/useChats';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
+import { ForwardDialog } from '../../components/ForwardDialog';
 import { GroupInfoDialog } from '../../components/GroupInfoDialog';
-import { formatTime, toInitials } from '../../lib/format';
+import { MessageContent } from '../../components/MessageContent';
+import { toInitials } from '../../lib/format';
+import { uploadAttachment, formatSize } from '../../lib/upload';
 
 interface Props {
   room: Room;
@@ -36,6 +39,8 @@ export function MobileChatRoom({ room, onBack }: Props) {
     loadOlder,
     edit,
     remove,
+    toggleReaction,
+    forward,
     reload,
   } = useChatMessages(room.id);
   const [text, setText] = useState('');
@@ -46,6 +51,11 @@ export function MobileChatRoom({ room, onBack }: Props) {
   const [atBottom, setAtBottom] = useState(true);
   const [unread, setUnread] = useState(0);
   const [groupOpen, setGroupOpen] = useState(false);
+  const [forwardFor, setForwardFor] = useState<UiMessage | null>(null);
+  const [attachment, setAttachment] = useState<Attachment | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const fileRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const firstIdRef = useRef<string | null>(null);
   const prevHeightRef = useRef(0);
@@ -79,6 +89,8 @@ export function MobileChatRoom({ room, onBack }: Props) {
     setReplyTo(null);
     setEditing(null);
     setText('');
+    setAttachment(null);
+    setUploadError(null);
   }, [room.id]);
 
   function cancelContext() {
@@ -90,13 +102,14 @@ export function MobileChatRoom({ room, onBack }: Props) {
   function submit(event: FormEvent) {
     event.preventDefault();
     const payload = text.trim();
-    if (!payload) return;
+    if (!payload && !attachment) return;
     if (editing) {
       void edit(editing.id, payload);
       setEditing(null);
     } else {
-      send(payload, replyTo);
+      send(payload, replyTo, attachment);
       setReplyTo(null);
+      setAttachment(null);
     }
     setText('');
     scrollToBottom();
@@ -109,8 +122,26 @@ export function MobileChatRoom({ room, onBack }: Props) {
 
   function startEdit(m: UiMessage) {
     setReplyTo(null);
+    setAttachment(null);
     setEditing(m);
     setText(m.text);
+  }
+
+  async function onPickFile(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    setUploading(true);
+    setUploadError(null);
+    try {
+      setAttachment(await uploadAttachment(file));
+    } catch (err) {
+      setUploadError(
+        err instanceof Error ? err.message : 'Не удалось загрузить файл',
+      );
+    } finally {
+      setUploading(false);
+    }
   }
 
   function scrollToBottom() {
@@ -251,75 +282,20 @@ export function MobileChatRoom({ room, onBack }: Props) {
                         : undefined
                     }
                   >
-                    {!mine ? (
-                      <div className="mobile-message-author">
-                        @{m.authorUsername}
-                      </div>
-                    ) : null}
-                    {m.replyTo ? (
-                      <div className="msg-reply">
-                        <span className="msg-reply-author">
-                          @{m.replyTo.authorUsername}
-                        </span>
-                        <span className="msg-reply-text">{m.replyTo.text}</span>
-                      </div>
-                    ) : null}
-                    <div>{m.text}</div>
-                    <span className="mobile-msg-time">
-                      {m.pending ? (
-                        <i className="fas fa-clock" title="Отправляется" />
-                      ) : m.failed ? (
-                        <button
-                          type="button"
-                          className="msg-retry"
-                          onClick={() => retry(m.id)}
-                        >
-                          <i className="fas fa-exclamation-circle" /> Повторить
-                        </button>
-                      ) : (
-                        <>
-                          {formatTime(m.createdAt)}
-                          {m.editedAt ? (
-                            <span className="msg-edited"> · изменено</span>
-                          ) : null}
-                        </>
-                      )}
-                    </span>
-                    {!m.pending && !m.failed ? (
-                      <div className="msg-actions">
-                        <button
-                          type="button"
-                          className="msg-action"
-                          title="Ответить"
-                          aria-label="Ответить"
-                          onClick={() => startReply(m)}
-                        >
-                          <i className="fas fa-reply" />
-                        </button>
-                        {mine ? (
-                          <>
-                            <button
-                              type="button"
-                              className="msg-action"
-                              title="Изменить"
-                              aria-label="Изменить сообщение"
-                              onClick={() => startEdit(m)}
-                            >
-                              <i className="fas fa-pen" />
-                            </button>
-                            <button
-                              type="button"
-                              className="msg-action msg-delete"
-                              title="Удалить сообщение"
-                              aria-label="Удалить сообщение"
-                              onClick={() => setPendingDelete(m)}
-                            >
-                              <i className="fas fa-trash" />
-                            </button>
-                          </>
-                        ) : null}
-                      </div>
-                    ) : null}
+                    <MessageContent
+                      message={m}
+                      mine={mine}
+                      myId={user.id}
+                      variant="mobile"
+                      onReply={startReply}
+                      onEdit={startEdit}
+                      onDelete={setPendingDelete}
+                      onToggleReaction={(msg, emoji) =>
+                        void toggleReaction(msg.id, emoji)
+                      }
+                      onForward={setForwardFor}
+                      onRetry={retry}
+                    />
                   </div>
                 );
               })}
@@ -367,7 +343,55 @@ export function MobileChatRoom({ room, onBack }: Props) {
           </div>
         ) : null}
 
+        {attachment || uploading || uploadError ? (
+          <div className="composer-attachment mobile">
+            {uploading ? (
+              <span className="composer-attachment-uploading">
+                <i className="fas fa-spinner fa-spin" /> Загрузка файла…
+              </span>
+            ) : attachment ? (
+              <>
+                <i className="fas fa-paperclip" />
+                <span className="composer-attachment-name">
+                  {attachment.name}
+                </span>
+                <span className="composer-attachment-size">
+                  {formatSize(attachment.size)}
+                </span>
+                <button
+                  type="button"
+                  className="composer-attachment-remove"
+                  aria-label="Убрать вложение"
+                  title="Убрать вложение"
+                  onClick={() => setAttachment(null)}
+                >
+                  <i className="fas fa-times" />
+                </button>
+              </>
+            ) : null}
+            {uploadError ? (
+              <span className="composer-attachment-error">{uploadError}</span>
+            ) : null}
+          </div>
+        ) : null}
+
         <form className="mobile-composer" onSubmit={submit}>
+          <input
+            ref={fileRef}
+            type="file"
+            className="file-input-hidden"
+            onChange={(e) => void onPickFile(e)}
+          />
+          <button
+            type="button"
+            className="attach-btn mobile"
+            title="Прикрепить файл"
+            aria-label="Прикрепить файл"
+            disabled={uploading || !!editing}
+            onClick={() => fileRef.current?.click()}
+          >
+            <i className="fas fa-paperclip" />
+          </button>
           <input
             value={text}
             onChange={(e) => setText(e.target.value)}
@@ -378,7 +402,7 @@ export function MobileChatRoom({ room, onBack }: Props) {
           <button
             type="submit"
             className="mobile-send"
-            disabled={!trimmed}
+            disabled={(!trimmed && !attachment) || uploading}
             aria-label="Отправить"
           >
             <i className="fas fa-paper-plane" />
@@ -415,6 +439,14 @@ export function MobileChatRoom({ room, onBack }: Props) {
           }}
         />
       ) : null}
+
+      <ForwardDialog
+        open={forwardFor !== null}
+        messageId={forwardFor?.id ?? null}
+        currentRoomId={room.id}
+        onClose={() => setForwardFor(null)}
+        onForward={(id, toRoomId) => forward(id, toRoomId)}
+      />
     </div>
   );
 }

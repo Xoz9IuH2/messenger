@@ -1,7 +1,7 @@
 /**
- * Юнит-тесты ответов и редактирования сообщений. БД и сеть не нужны:
- * репозиторий сообщений, RoomsService и шина событий заменены in-memory
- * заглушками. Проверяем снимок цитаты, права и событие message:updated.
+ * Юнит-тесты «фичей» сообщений: ответы, редактирование, реакции, пересылка,
+ * вложения и поиск. БД и сеть не нужны: репозитории, RoomsService и шина
+ * событий заменены in-memory заглушками. Проверяем снимки, права и события.
  *
  * Запуск: pnpm --filter @messenger/api test
  * (перед этим должен быть выполнен pnpm build — тесты идут по dist).
@@ -10,17 +10,78 @@ import 'reflect-metadata';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ForbiddenException, NotFoundException, BadRequestException } from '@nestjs/common';
-import { Limits } from '@messenger/shared';
+import { Limits, ReactionEmoji } from '@messenger/shared';
 import { MessagesService } from '../dist/modules/messages/messages.service.js';
 
 function matches(row, where) {
   return Object.entries(where).every(([key, value]) => row[key] === value);
 }
 
-function createMessagesRepo(store, users) {
+/** Сравнение с учётом FindOperator из TypeORM (`In([...])` в loadReactions). */
+function matchWhere(row, where) {
+  return Object.entries(where).every(([key, value]) => {
+    if (value && typeof value === 'object' && '_value' in value) {
+      return Array.isArray(value._value)
+        ? value._value.includes(row[key])
+        : row[key] === value._value;
+    }
+    return row[key] === value;
+  });
+}
+
+function createMessagesRepo(store, users, attachments, members) {
   let nextId = 0;
-  const withAuthor = (row) =>
-    row ? { ...row, author: users.find((u) => u.id === row.authorId) ?? null } : null;
+  const hydrate = (row) => {
+    if (!row) return null;
+    return {
+      ...row,
+      author: users.find((u) => u.id === row.authorId) ?? null,
+      attachment: row.attachmentId
+        ? attachments.find((a) => a.id === row.attachmentId) ?? null
+        : null,
+    };
+  };
+  const builder = () => {
+    const params = {};
+    let limit = Limits.historyDefaultLimit;
+    const self = {
+      leftJoinAndSelect() {
+        return self;
+      },
+      where(_sql, values) {
+        Object.assign(params, values ?? {});
+        return self;
+      },
+      andWhere(_sql, values) {
+        Object.assign(params, values ?? {});
+        return self;
+      },
+      orderBy() {
+        return self;
+      },
+      limit(n) {
+        limit = n;
+        return self;
+      },
+      async getMany() {
+        let rows = store.filter((r) => !r.deletedAt);
+        if (params.roomId) rows = rows.filter((r) => r.roomId === params.roomId);
+        if (params.pattern) {
+          const needle = String(params.pattern).replace(/^%|%$/g, '').toLowerCase();
+          rows = rows.filter((r) => r.text.toLowerCase().includes(needle));
+        }
+        if (params.userId) {
+          const allowed = new Set(
+            members.filter((m) => m.userId === params.userId).map((m) => m.roomId),
+          );
+          rows = rows.filter((r) => allowed.has(r.roomId));
+        }
+        rows.sort((a, b) => b.createdAt - a.createdAt);
+        return rows.slice(0, limit).map(hydrate);
+      },
+    };
+    return self;
+  };
   return {
     store,
     create(values) {
@@ -36,8 +97,11 @@ function createMessagesRepo(store, users) {
       if (!store.includes(row)) store.push(row);
       return row;
     },
+    createQueryBuilder() {
+      return builder();
+    },
     async findOne({ where }) {
-      return withAuthor(store.find((r) => matches(r, where)) ?? null);
+      return hydrate(store.find((r) => matches(r, where)) ?? null);
     },
     async findOneBy(where) {
       return store.find((r) => matches(r, where)) ?? null;
@@ -55,8 +119,63 @@ function createMessagesRepo(store, users) {
   };
 }
 
-function createService({ users = [], messages = [], members = [] } = {}) {
+function createReactionsRepo(store) {
+  let nextId = 0;
+  return {
+    store,
+    async find({ where } = {}) {
+      return store.filter((r) => (where ? matchWhere(r, where) : true));
+    },
+    createQueryBuilder() {
+      return {
+        insert() {
+          return this;
+        },
+        values(v) {
+          const dup = store.some(
+            (r) =>
+              r.messageId === v.messageId && r.userId === v.userId && r.emoji === v.emoji,
+          );
+          if (!dup) store.push({ id: `r-${++nextId}`, createdAt: new Date(), ...v });
+          return this;
+        },
+        orIgnore() {
+          return this;
+        },
+        async execute() {
+          return { identifiers: [] };
+        },
+      };
+    },
+    async delete(where) {
+      const before = store.length;
+      for (let i = store.length - 1; i >= 0; i--) {
+        if (matches(store[i], where)) store.splice(i, 1);
+      }
+      return { affected: before - store.length };
+    },
+  };
+}
+
+function createAttachmentsRepo(store) {
+  return {
+    store,
+    async findOneBy(where) {
+      return store.find((a) => matches(a, where)) ?? null;
+    },
+  };
+}
+
+function createService({
+  users = [],
+  messages = [],
+  members = [],
+  reactions = [],
+  attachments = [],
+} = {}) {
   const messageStore = messages;
+  const reactionStore = reactions;
+  const attachmentStore = attachments;
   const events = {
     emitted: [],
     emit(name, payload) {
@@ -65,19 +184,29 @@ function createService({ users = [], messages = [], members = [] } = {}) {
   };
   const rooms = {
     async assertMember(roomId, userId) {
-      const member = members.find(
-        (m) => m.roomId === roomId && m.userId === userId,
-      );
+      const member = members.find((m) => m.roomId === roomId && m.userId === userId);
       if (!member) throw new ForbiddenException('не участник');
       return member;
     },
+    async getRoomForMember(roomId, userId) {
+      const member = members.find((m) => m.roomId === roomId && m.userId === userId);
+      if (!member) throw new ForbiddenException('не участник');
+      return { id: roomId };
+    },
   };
   const service = new MessagesService(
-    createMessagesRepo(messageStore, users),
+    createMessagesRepo(messageStore, users, attachmentStore, members),
+    createReactionsRepo(reactionStore),
+    createAttachmentsRepo(attachmentStore),
     rooms,
     events,
   );
-  return { service, messageStore, events };
+  return { service, messageStore, reactionStore, attachmentStore, events };
+}
+
+/** Сколько раз шина событий получила событие с таким именем. */
+function eventsNamed(events, name) {
+  return events.emitted.filter((e) => e.name === name);
 }
 
 const ALICE = { id: 'u-alice', username: 'alice' };
@@ -94,14 +223,13 @@ test('create: без replyToId цитата пустая', async () => {
     members: [member(ALICE.id)],
   });
 
-  const msg = await service.create({
-    roomId: ROOM,
-    authorId: ALICE.id,
-    text: 'привет',
-  });
+  const msg = await service.create({ roomId: ROOM, authorId: ALICE.id, text: 'привет' });
 
   assert.equal(msg.replyTo, null);
   assert.equal(msg.editedAt, null);
+  assert.equal(msg.reactions.length, 0);
+  assert.equal(msg.attachment, null);
+  assert.equal(msg.forwardedFrom, null);
   assert.equal(messageStore.length, 1);
   assert.equal(msg.authorUsername, 'alice');
 });
@@ -112,12 +240,7 @@ test('create: снимок цитаты сохраняет автора и те�
     members: [member(ALICE.id), member(BOB.id)],
   });
 
-  const parent = await service.create({
-    roomId: ROOM,
-    authorId: BOB.id,
-    text: 'исходное',
-  });
-
+  const parent = await service.create({ roomId: ROOM, authorId: BOB.id, text: 'исходное' });
   const reply = await service.create({
     roomId: ROOM,
     authorId: ALICE.id,
@@ -131,21 +254,16 @@ test('create: снимок цитаты сохраняет автора и те�
     text: 'исходное',
   });
   const stored = messageStore.find((m) => m.id === reply.id);
-  assert.equal(stored.replyToId, parent.id);
   assert.equal(stored.replyToAuthorUsername, 'bob');
   assert.equal(stored.replyToText, 'исходное');
 });
 
 test('create: длинный текст цитаты обрезается до replyPreviewMax', async () => {
-  const { service } = createService({
-    users: [ALICE],
-    members: [member(ALICE.id)],
-  });
-  const long = 'я'.repeat(Limits.replyPreviewMax + 50);
+  const { service } = createService({ users: [ALICE], members: [member(ALICE.id)] });
   const parent = await service.create({
     roomId: ROOM,
     authorId: ALICE.id,
-    text: long,
+    text: 'я'.repeat(Limits.replyPreviewMax + 50),
   });
 
   const reply = await service.create({
@@ -160,23 +278,54 @@ test('create: длинный текст цитаты обрезается до r
 });
 
 test('create: ответ на сообщение из другого чата отклоняется', async () => {
-  const { service } = createService({
-    users: [ALICE],
-    members: [member(ALICE.id)],
-  });
-  const foreign = await service.create({
-    roomId: 'room-2',
-    authorId: ALICE.id,
-    text: 'чужое',
-  });
+  const { service } = createService({ users: [ALICE], members: [member(ALICE.id)] });
+  const foreign = await service.create({ roomId: 'room-2', authorId: ALICE.id, text: 'чужое' });
 
   await assert.rejects(
-    service.create({
-      roomId: ROOM,
-      authorId: ALICE.id,
-      text: 'ответ',
-      replyToId: foreign.id,
-    }),
+    service.create({ roomId: ROOM, authorId: ALICE.id, text: 'ответ', replyToId: foreign.id }),
+    BadRequestException,
+  );
+});
+
+test('create: шлёт событие message.created с готовым сообщением', async () => {
+  const { service, events } = createService({ users: [ALICE], members: [member(ALICE.id)] });
+
+  const msg = await service.create({ roomId: ROOM, authorId: ALICE.id, text: 'эй' });
+
+  const created = eventsNamed(events, 'message.created');
+  assert.equal(created.length, 1);
+  assert.equal(created[0].payload.roomId, ROOM);
+  assert.equal(created[0].payload.message.id, msg.id);
+});
+
+test('create: своё вложение прикрепляется, чужое — отклоняется', async () => {
+  const attachment = {
+    id: 'att-1',
+    ownerId: ALICE.id,
+    url: '/uploads/att-1.png',
+    name: 'pic.png',
+    size: 10,
+    mime: 'image/png',
+    width: null,
+    height: null,
+  };
+  const { service } = createService({
+    users: [ALICE, BOB],
+    members: [member(ALICE.id), member(BOB.id)],
+    attachments: [attachment],
+  });
+
+  const msg = await service.create({
+    roomId: ROOM,
+    authorId: ALICE.id,
+    text: '',
+    attachmentId: attachment.id,
+  });
+  assert.equal(msg.attachment.id, 'att-1');
+  assert.equal(msg.attachment.url, '/uploads/att-1.png');
+
+  await assert.rejects(
+    service.create({ roomId: ROOM, authorId: BOB.id, text: '', attachmentId: 'att-1' }),
     BadRequestException,
   );
 });
@@ -186,20 +335,16 @@ test('edit: автор меняет текст, ставится editedAt и ш�
     users: [ALICE],
     members: [member(ALICE.id)],
   });
-  const msg = await service.create({
-    roomId: ROOM,
-    authorId: ALICE.id,
-    text: 'старое',
-  });
+  const msg = await service.create({ roomId: ROOM, authorId: ALICE.id, text: 'старое' });
 
   const updated = await service.edit(msg.id, ROOM, ALICE.id, 'новое');
 
   assert.equal(updated.text, 'новое');
   assert.ok(updated.editedAt);
   assert.equal(messageStore.find((m) => m.id === msg.id).text, 'новое');
-  assert.equal(events.emitted.length, 1);
-  assert.equal(events.emitted[0].name, 'message.updated');
-  assert.equal(events.emitted[0].payload.message.text, 'новое');
+  const updates = eventsNamed(events, 'message.updated');
+  assert.equal(updates.length, 1);
+  assert.equal(updates[0].payload.message.text, 'новое');
 });
 
 test('edit: чужое сообщение редактировать нельзя', async () => {
@@ -207,33 +352,16 @@ test('edit: чужое сообщение редактировать нельз�
     users: [ALICE, BOB],
     members: [member(ALICE.id), member(BOB.id)],
   });
-  const msg = await service.create({
-    roomId: ROOM,
-    authorId: BOB.id,
-    text: 'не твоё',
-  });
+  const msg = await service.create({ roomId: ROOM, authorId: BOB.id, text: 'не твоё' });
 
-  await assert.rejects(
-    service.edit(msg.id, ROOM, ALICE.id, 'взлом'),
-    ForbiddenException,
-  );
+  await assert.rejects(service.edit(msg.id, ROOM, ALICE.id, 'взлом'), ForbiddenException);
 });
 
 test('edit: сообщение из другого чата не находится', async () => {
-  const { service } = createService({
-    users: [ALICE],
-    members: [member(ALICE.id)],
-  });
-  const foreign = await service.create({
-    roomId: 'room-2',
-    authorId: ALICE.id,
-    text: 'чужое',
-  });
+  const { service } = createService({ users: [ALICE], members: [member(ALICE.id)] });
+  const foreign = await service.create({ roomId: 'room-2', authorId: ALICE.id, text: 'чужое' });
 
-  await assert.rejects(
-    service.edit(foreign.id, ROOM, ALICE.id, 'нет'),
-    NotFoundException,
-  );
+  await assert.rejects(service.edit(foreign.id, ROOM, ALICE.id, 'нет'), NotFoundException);
 });
 
 test('remove: автор удаляет своё сообщение', async () => {
@@ -241,11 +369,7 @@ test('remove: автор удаляет своё сообщение', async () =
     users: [ALICE],
     members: [member(ALICE.id)],
   });
-  const msg = await service.create({
-    roomId: ROOM,
-    authorId: ALICE.id,
-    text: 'удали меня',
-  });
+  const msg = await service.create({ roomId: ROOM, authorId: ALICE.id, text: 'удали меня' });
 
   await service.remove(msg.id, ROOM, ALICE.id);
 
@@ -257,14 +381,140 @@ test('remove: участник без роли владельца не удал�
     users: [ALICE, BOB],
     members: [member(ALICE.id), member(BOB.id)],
   });
-  const msg = await service.create({
-    roomId: ROOM,
-    authorId: BOB.id,
-    text: 'не удаляй',
+  const msg = await service.create({ roomId: ROOM, authorId: BOB.id, text: 'не удаляй' });
+
+  await assert.rejects(service.remove(msg.id, ROOM, ALICE.id), ForbiddenException);
+});
+
+test('remove: владелец чата удаляет чужое сообщение', async () => {
+  const { service, messageStore } = createService({
+    users: [ALICE, BOB],
+    members: [member(ALICE.id, 'owner'), member(BOB.id)],
   });
+  const msg = await service.create({ roomId: ROOM, authorId: BOB.id, text: 'чужое' });
+
+  await service.remove(msg.id, ROOM, ALICE.id);
+
+  assert.ok(messageStore.find((m) => m.id === msg.id).deletedAt);
+});
+
+test('reactions: добавить и снять свою реакцию', async () => {
+  const { service, reactionStore, events } = createService({
+    users: [ALICE, BOB],
+    members: [member(ALICE.id), member(BOB.id)],
+  });
+  const msg = await service.create({ roomId: ROOM, authorId: BOB.id, text: 'привет' });
+
+  const afterAdd = await service.addReaction(msg.id, ROOM, ALICE.id, '👍');
+  assert.deepEqual(afterAdd.reactions, [{ emoji: '👍', userIds: [ALICE.id] }]);
+  assert.equal(reactionStore.length, 1);
+
+  // Та же реакция повторно — не задваивается.
+  const again = await service.addReaction(msg.id, ROOM, ALICE.id, '👍');
+  assert.deepEqual(again.reactions, [{ emoji: '👍', userIds: [ALICE.id] }]);
+  assert.equal(reactionStore.length, 1);
+
+  // Второй пользователь — в том же эмодзи уже двое.
+  const two = await service.addReaction(msg.id, ROOM, BOB.id, '👍');
+  assert.deepEqual(two.reactions, [{ emoji: '👍', userIds: [ALICE.id, BOB.id] }]);
+
+  const afterRemove = await service.removeReaction(msg.id, ROOM, ALICE.id, '👍');
+  assert.deepEqual(afterRemove.reactions, [{ emoji: '👍', userIds: [BOB.id] }]);
+  assert.equal(eventsNamed(events, 'message.updated').length, 4);
+});
+
+test('reactions: недопустимый эмодзи отклоняется', async () => {
+  const { service } = createService({ users: [ALICE], members: [member(ALICE.id)] });
+  const msg = await service.create({ roomId: ROOM, authorId: ALICE.id, text: 'x' });
 
   await assert.rejects(
-    service.remove(msg.id, ROOM, ALICE.id),
+    service.addReaction(msg.id, ROOM, ALICE.id, '💩'),
+    BadRequestException,
+  );
+  // Набор эмодзи — из общего контракта.
+  assert.ok(ReactionEmoji.includes('👍'));
+});
+
+test('forward: копирует текст и вложение, сохраняет снимок источника', async () => {
+  const { service, messageStore, events } = createService({
+    users: [ALICE, BOB],
+    members: [
+      member(ALICE.id),
+      member(BOB.id),
+      { roomId: 'room-2', userId: ALICE.id, role: 'member' },
+    ],
+  });
+  const source = await service.create({ roomId: ROOM, authorId: BOB.id, text: 'важное' });
+
+  const forwarded = await service.forward(source.id, ROOM, 'room-2', ALICE.id);
+
+  assert.equal(forwarded.text, 'важное');
+  assert.equal(forwarded.roomId, 'room-2');
+  assert.equal(forwarded.authorId, ALICE.id);
+  assert.deepEqual(forwarded.forwardedFrom, { id: source.id, authorUsername: 'bob' });
+  assert.equal(messageStore.filter((m) => m.roomId === 'room-2').length, 1);
+  assert.equal(eventsNamed(events, 'message.created').length, 2);
+});
+
+test('forward: нельзя переслать в чат, где ты не участник', async () => {
+  const { service } = createService({ users: [ALICE], members: [member(ALICE.id)] });
+  const source = await service.create({ roomId: ROOM, authorId: ALICE.id, text: 'важное' });
+
+  await assert.rejects(
+    service.forward(source.id, ROOM, 'room-2', ALICE.id),
     ForbiddenException,
   );
+});
+
+test('findByRoom: только участник видит историю, свежие сверху заготовки', async () => {
+  const { service } = createService({
+    users: [ALICE],
+    members: [member(ALICE.id)],
+  });
+  await service.create({ roomId: ROOM, authorId: ALICE.id, text: 'первое' });
+  await service.create({ roomId: ROOM, authorId: ALICE.id, text: 'второе' });
+
+  const page = await service.findByRoom(ROOM, ALICE.id, { limit: 50 });
+  assert.equal(page.messages.length, 2);
+  assert.equal(page.hasMore, false);
+
+  // Пользователь не в комнате — истории нет.
+  const outsider = createService({
+    users: [BOB],
+    members: [member(ALICE.id)],
+  });
+  await assert.rejects(
+    outsider.service.findByRoom(ROOM, BOB.id, { limit: 50 }),
+    ForbiddenException,
+  );
+});
+
+test('findByRoom: limit+1 определяет hasMore', async () => {
+  const { service } = createService({ users: [ALICE], members: [member(ALICE.id)] });
+  for (let i = 0; i < 3; i++) {
+    await service.create({ roomId: ROOM, authorId: ALICE.id, text: `м${i}` });
+  }
+
+  const page = await service.findByRoom(ROOM, ALICE.id, { limit: 2 });
+  assert.equal(page.messages.length, 2);
+  assert.equal(page.hasMore, true);
+});
+
+test('search: находит только сообщения в моих чатах', async () => {
+  const { service } = createService({
+    users: [ALICE, BOB],
+    members: [
+      member(ALICE.id),
+      member(BOB.id),
+      { roomId: 'room-2', userId: BOB.id, role: 'member' },
+    ],
+  });
+  await service.create({ roomId: ROOM, authorId: ALICE.id, text: 'найди меня' });
+  await service.create({ roomId: 'room-2', authorId: BOB.id, text: 'найди меня тоже' });
+
+  const found = await service.search(ALICE.id, 'найди', Limits.searchMessagesLimit);
+
+  assert.equal(found.length, 1);
+  assert.equal(found[0].roomId, ROOM);
+  assert.equal(found[0].text, 'найди меня');
 });

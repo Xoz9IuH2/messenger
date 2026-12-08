@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
+  Attachment,
   Message,
   MessagePage,
+  MessageReaction,
   Room,
   RoomDeletedPayload,
   WsError,
@@ -206,11 +208,13 @@ export interface UseChatMessages {
   loadingOlder: boolean;
   hasMore: boolean;
   error: string | null;
-  send: (text: string, replyTo?: Message | null) => void;
+  send: (text: string, replyTo?: Message | null, attachment?: Attachment | null) => void;
   retry: (id: string) => void;
   loadOlder: () => Promise<void>;
   edit: (id: string, text: string) => Promise<void>;
   remove: (id: string) => Promise<void>;
+  toggleReaction: (id: string, emoji: string) => Promise<void>;
+  forward: (id: string, toRoomId: string) => Promise<void>;
   reload: () => void;
 }
 
@@ -226,6 +230,8 @@ interface PendingEntry {
   text: string;
   /** id сообщения-родителя, если это ответ (необязательно). */
   replyToId?: string;
+  /** id вложения, приложенного к сообщению (необязательно). */
+  attachmentId?: string;
   /** Уже ушло в сокет — не повторяем при реконнекте, чтобы не задвоить. */
   emitted: boolean;
 }
@@ -271,6 +277,7 @@ export function useChatMessages(roomId: string | null): UseChatMessages {
         roomId,
         text: entry.text,
         replyToId: entry.replyToId,
+        attachmentId: entry.attachmentId,
       });
       entry.emitted = true;
     }
@@ -405,10 +412,10 @@ export function useChatMessages(roomId: string | null): UseChatMessages {
   }, [roomId, reloadKey, applyMessages, flushPending]);
 
   const send = useCallback(
-    (text: string, replyTo?: Message | null) => {
+    (text: string, replyTo?: Message | null, attachment?: Attachment | null) => {
       if (!roomId) return;
       const trimmed = text.trim();
-      if (!trimmed) return;
+      if (!trimmed && !attachment) return;
       tempCounter += 1;
       const tempId = `tmp-${Date.now()}-${tempCounter}`;
       const optimistic: UiMessage = {
@@ -426,11 +433,15 @@ export function useChatMessages(roomId: string | null): UseChatMessages {
               text: truncateReply(replyTo.text),
             }
           : null,
+        reactions: [],
+        attachment: attachment ?? null,
+        forwardedFrom: null,
         pending: true,
       };
       pendingRef.current.set(tempId, {
         text: trimmed,
         replyToId: replyTo?.id,
+        attachmentId: attachment?.id,
         emitted: false,
       });
       applyMessages((prev) => [...prev, optimistic]);
@@ -446,6 +457,7 @@ export function useChatMessages(roomId: string | null): UseChatMessages {
       pendingRef.current.set(id, {
         text: msg.text,
         replyToId: msg.replyTo?.id,
+        attachmentId: msg.attachment?.id,
         emitted: false,
       });
       applyMessages((prev) =>
@@ -503,6 +515,51 @@ export function useChatMessages(roomId: string | null): UseChatMessages {
     [applyMessages, roomId],
   );
 
+  /** Поставить/снять свою реакцию. Оптимистично, с откатом при ошибке. */
+  const toggleReaction = useCallback(
+    async (id: string, emoji: string) => {
+      if (!roomId) return;
+      const msg = messagesRef.current.find((m) => m.id === id);
+      if (!msg) return;
+      const me = myIdRef.current;
+      const mine =
+        msg.reactions.find((r) => r.emoji === emoji)?.userIds.includes(me) ??
+        false;
+      const backup = messagesRef.current;
+      applyMessages((prev) =>
+        prev.map((m) =>
+          m.id === id ? { ...m, reactions: toggleLocal(m.reactions, emoji, me, !mine) } : m,
+        ),
+      );
+      try {
+        await apiRequest<Message>(
+          `/rooms/${roomId}/messages/${id}/reactions${mine ? `/${encodeURIComponent(emoji)}` : ''}`,
+          mine ? { method: 'DELETE' } : { method: 'POST', body: JSON.stringify({ emoji }) },
+        );
+      } catch (err) {
+        applyMessages(() => backup);
+        setError(err instanceof Error ? err.message : 'Не удалось поставить реакцию');
+      }
+    },
+    [applyMessages, roomId],
+  );
+
+  /** Переслать сообщение в другой чат. Появляется там по событию message:new. */
+  const forward = useCallback(
+    async (id: string, toRoomId: string) => {
+      if (!roomId) return;
+      try {
+        await apiRequest<Message>(`/rooms/${roomId}/messages/${id}/forward`, {
+          method: 'POST',
+          body: JSON.stringify({ toRoomId }),
+        });
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Не удалось переслать сообщение');
+      }
+    },
+    [roomId],
+  );
+
   const loadOlder = useCallback(async () => {
     if (!roomId || loadingOlderRef.current || !hasMoreRef.current) return;
     const before = oldestRef.current;
@@ -540,8 +597,36 @@ export function useChatMessages(roomId: string | null): UseChatMessages {
     loadOlder,
     edit,
     remove,
+    toggleReaction,
+    forward,
     reload,
   };
+}
+
+/** Локально переключает реакцию: добавляет/убирает id без обращения к серверу. */
+function toggleLocal(
+  reactions: MessageReaction[],
+  emoji: string,
+  userId: string,
+  add: boolean,
+): MessageReaction[] {
+  const clone = reactions.map((r) => ({ emoji: r.emoji, userIds: [...r.userIds] }));
+  const target = clone.find((r) => r.emoji === emoji);
+  if (add) {
+    if (target) {
+      if (!target.userIds.includes(userId)) target.userIds.push(userId);
+    } else {
+      clone.push({ emoji, userIds: [userId] });
+    }
+    return clone;
+  }
+  if (target) {
+    target.userIds = target.userIds.filter((u) => u !== userId);
+    if (target.userIds.length === 0) {
+      clone.splice(clone.indexOf(target), 1);
+    }
+  }
+  return clone;
 }
 
 /** Текст цитаты для оптимистичного превью: тот же предел, что и на сервере. */

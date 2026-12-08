@@ -35,3 +35,6 @@ apps/desktop/out/
 coverage/
 .cache/
 .turbo/
+
+# Загруженные вложения (файлы на диске, вне git)
+uploads/

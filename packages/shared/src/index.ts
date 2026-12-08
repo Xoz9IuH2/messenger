@@ -50,6 +50,47 @@ export interface MessageReplyPreview {
   text: string;
 }
 
+/**
+ * Допустимые реакции. Ограничиваем фиксированным набором, чтобы не хранить
+ * в БД произвольные строки и держать одинаковую панель на всех клиентах.
+ */
+export const ReactionEmoji = ['👍', '❤️', '😂', '🎉', '🔥', '😮', '😢', '👎'] as const;
+
+export type ReactionEmoji = (typeof ReactionEmoji)[number];
+
+/**
+ * Реакция на сообщение: эмодзи и список тех, кто его поставил. Храним именно
+ * id, а «моя это реакция или нет» каждый клиент считает сам — иначе одно и то
+ * же сообщение нельзя разослать всем в комнате.
+ */
+export interface MessageReaction {
+  emoji: string;
+  userIds: string[];
+}
+
+/**
+ * Вложение сообщения. Файл лежит на диске рядом с API, а в БД храним только
+ * метаданные и URL. `width`/`height` заполняются для картинок, чтобы до
+ * загрузки файла резервировать место и не дёргать вёрстку.
+ */
+export interface Attachment {
+  id: string;
+  /** Относительный URL файла, например `/uploads/<id>.png`. */
+  url: string;
+  /** Исходное имя файла — для скачивания. */
+  name: string;
+  size: number;
+  mime: string;
+  width: number | null;
+  height: number | null;
+}
+
+/** Снимок источника при пересылке: видно, от кого пришло сообщение. */
+export interface MessageForwardPreview {
+  id: string;
+  authorUsername: string;
+}
+
 export interface Message {
   id: string;
   roomId: string;
@@ -62,6 +103,12 @@ export interface Message {
   editedAt: string | null;
   /** Ответ на другое сообщение (снимок) или null, если это не ответ. */
   replyTo: MessageReplyPreview | null;
+  /** Реакции на сообщение (пустой массив, если их нет). */
+  reactions: MessageReaction[];
+  /** Вложение или null. */
+  attachment: Attachment | null;
+  /** Переслано от кого-то — снимок источника или null. */
+  forwardedFrom: MessageForwardPreview | null;
 }
 
 // --- Комната / чат ---
@@ -178,6 +225,18 @@ export interface SendMessagePayload {
   text: string;
   /** id сообщения, на которое отвечаем (необязательно). */
   replyToId?: string;
+  /** id ранее загруженного вложения (необязательно). */
+  attachmentId?: string;
+}
+
+/** Тело `POST /rooms/:roomId/messages/:id/reactions`: поставить реакцию. */
+export interface ReactionRequest {
+  emoji: string;
+}
+
+/** Тело `POST /rooms/:roomId/messages/:id/forward`: переслать в другой чат. */
+export interface ForwardMessageRequest {
+  toRoomId: string;
 }
 
 /** Тело `PATCH /rooms/:roomId/messages/:id`: изменить текст своего сообщения. */
@@ -273,6 +332,18 @@ export const Limits = {
   groupInitialMembersMax: 99,
   /** Сколько символов исходного сообщения показываем в цитате ответа. */
   replyPreviewMax: 160,
+  /** Поиск по сообщениям: минимум символов в запросе. */
+  searchMessagesMin: 2,
+  /** Поиск по сообщениям: максимум символов в запросе. */
+  searchMessagesMaxLength: 100,
+  /** Сколько результатов поиска отдаём по умолчанию. */
+  searchMessagesLimit: 30,
+  /** Верхняя граница `limit` в поиске сообщений. */
+  searchMessagesMaxLimit: 100,
+  /** Сколько разных эмодзи максимум можно поставить на одно сообщение. */
+  reactionsPerMessage: 20,
+  /** Максимальный размер вложения в байтах (25 МБ). */
+  attachmentMaxBytes: 25 * 1024 * 1024,
 } as const;
 
 // --- Восстановление доступа по email ---
