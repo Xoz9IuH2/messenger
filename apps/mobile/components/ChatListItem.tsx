@@ -17,6 +17,7 @@ interface Props {
   preview: string;
   time: string;
   justUpdated?: boolean;
+  online?: boolean;
   onPress?: () => void;
 }
 
@@ -28,6 +29,7 @@ export function ChatListItem({
   preview,
   time,
   justUpdated,
+  online,
   onPress,
 }: Props) {
   const styles = useStyles(stylesFor);
@@ -57,7 +59,7 @@ export function ChatListItem({
       onPress={onPress}
       style={[styles.container, animStyle]}
     >
-      <Avatar initials={initials} />
+      <Avatar initials={initials} online={online} />
       <View style={styles.body}>
         <View style={styles.row}>
           <Text style={styles.name} numberOfLines={1}>

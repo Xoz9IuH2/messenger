@@ -21,6 +21,7 @@ import { FilterChips } from '../../components/FilterChips';
 import { ChatListItem } from '../../components/ChatListItem';
 import { NewDirectChatModal } from '../../components/NewDirectChatModal';
 import { useChats } from '../../lib/chats-context';
+import { usePresence } from '../../lib/presence-context';
 import { shadows, type ThemeColors } from '../../theme/colors';
 import { useStyles, useThemeColors } from '../../theme/theme';
 import type { Room } from '@messenger/shared';
@@ -34,7 +35,8 @@ export default function ChatsScreen() {
   const [query, setQuery] = useState('');
   const [modalVisible, setModalVisible] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const { chats, loading, error, reload } = useChats();
+  const { chats, rooms, loading, error, reload } = useChats();
+  const { isOnline } = usePresence();
 
   useFocusEffect(
     useCallback(() => {
@@ -65,6 +67,15 @@ export default function ChatsScreen() {
     }
     return list;
   }, [chats, filter, query]);
+
+  // roomId → id собеседника: по нему смотрим присутствие в личках.
+  const peerByRoom = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const r of rooms) {
+      if (r.type === 'private' && r.peer) map.set(r.id, r.peer.id);
+    }
+    return map;
+  }, [rooms]);
 
   const fabScale = useSharedValue(1);
   const fabStyle = useAnimatedStyle(() => ({
@@ -141,6 +152,7 @@ export default function ChatsScreen() {
               preview={item.preview}
               time={item.time}
               justUpdated={item.justUpdated}
+              online={isOnline(item.id, peerByRoom.get(item.id))}
               onPress={() => router.push(`/chat/${item.id}`)}
             />
           )}

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Stack, router, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
-import { View, ActivityIndicator, StyleSheet } from 'react-native';
+import { View, ActivityIndicator, StyleSheet, Platform } from 'react-native';
 import * as Notifications from 'expo-notifications';
 import { getToken, removeToken } from '../lib/auth-storage';
 import { onAuthChanged, emitAuthChanged } from '../lib/auth-events';
@@ -11,6 +11,7 @@ import { connectSocket, disconnectSocket } from '../lib/socket';
 import { configureNotifications, registerForPush } from '../lib/push';
 import { useGlobalChatEvents } from '../hooks/useGlobalChatEvents';
 import { ChatsProvider } from '../lib/chats-context';
+import { PresenceProvider } from '../lib/presence-context';
 import type { ThemeColors } from '../theme/colors';
 import {
   ThemeProvider,
@@ -108,11 +109,16 @@ function RootNavigator() {
   }, []);
 
   // Холодный старт из пуша: приложение подняли тапом по уведомлению.
+  // getLastNotificationResponseAsync недоступен в вебе — там просто пропускаем.
   useEffect(() => {
-    if (!ready || !authed) return;
+    if (!ready || !authed || Platform.OS === 'web') return;
     void (async () => {
-      const res = await Notifications.getLastNotificationResponseAsync();
-      if (res) openChatFromData(res.notification.request.content.data);
+      try {
+        const res = await Notifications.getLastNotificationResponseAsync();
+        if (res) openChatFromData(res.notification.request.content.data);
+      } catch {
+        // Без уведомлений приложение работает как обычно.
+      }
     })();
   }, [ready, authed]);
 
@@ -122,8 +128,10 @@ function RootNavigator() {
     if (!ready) return;
 
     const inAuthGroup = segments[0] === 'auth';
+    // Экран сброса пароля открывается по ссылке из письма и не требует входа.
+    const isResetRoute = segments[0] === 'reset-password';
 
-    if (!authed && !inAuthGroup) {
+    if (!authed && !inAuthGroup && !isResetRoute) {
       router.replace('/auth/login');
     } else if (authed && inAuthGroup) {
       router.replace('/(tabs)');
@@ -142,7 +150,9 @@ function RootNavigator() {
     <GestureHandlerRootView style={{ flex: 1 }}>
       <StatusBar style={scheme === 'dark' ? 'light' : 'dark'} />
       <ChatsProvider>
-        <Stack screenOptions={{ headerShown: false }} />
+        <PresenceProvider>
+          <Stack screenOptions={{ headerShown: false }} />
+        </PresenceProvider>
       </ChatsProvider>
     </GestureHandlerRootView>
   );

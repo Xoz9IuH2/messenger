@@ -9,9 +9,14 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
+import { Limits } from '@messenger/shared';
 import { SettingToggle } from '../components/SettingToggle';
 import { SettingLink } from '../components/SettingLink';
 import { ConfirmModal } from '../components/ConfirmModal';
+import { AuthInput } from '../components/AuthInput';
+import { PrimaryButton } from '../components/PrimaryButton';
+import { ApiRequestError, apiRequest } from '../lib/api';
+import { errorMessage } from '../lib/error-message';
 import type { ThemeColors } from '../theme/colors';
 import { useStyles, useTheme, type ThemeMode } from '../theme/theme';
 import { useAuth } from '../hooks/useAuth';
@@ -34,7 +39,40 @@ export default function SettingsScreen() {
   const [readReceipts, setReadReceipts] = useState(false);
   const [showLogout, setShowLogout] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
+  const [email, setEmail] = useState('');
+  const [emailSaving, setEmailSaving] = useState(false);
+  const [emailBound, setEmailBound] = useState<string | null>(null);
+  const [emailErr, setEmailErr] = useState<string | null>(null);
   const { logout } = useAuth();
+
+  const handleEmail = async () => {
+    const cleanEmail = email.trim();
+    if (!cleanEmail || cleanEmail.length > Limits.emailMax) {
+      setEmailErr('Введите корректный email');
+      return;
+    }
+
+    setEmailErr(null);
+    setEmailSaving(true);
+    try {
+      await apiRequest<void>('/users/me/email', {
+        method: 'PATCH',
+        body: { email: cleanEmail },
+      });
+      setEmailBound(cleanEmail);
+      setEmail('');
+    } catch (e: unknown) {
+      if (e instanceof ApiRequestError && e.status === 409) {
+        setEmailErr('Этот email уже привязан к другому аккаунту');
+      } else if (e instanceof ApiRequestError && e.status === 400) {
+        setEmailErr('Некорректный email');
+      } else {
+        setEmailErr(errorMessage(e, 'Не удалось привязать email'));
+      }
+    } finally {
+      setEmailSaving(false);
+    }
+  };
 
   const handleLogout = async () => {
     setLoggingOut(true);
@@ -101,6 +139,37 @@ export default function SettingsScreen() {
             icon="key-outline"
             title="Код-пароль и биометрия"
             subtitle="Включён Face ID"
+          />
+        </View>
+
+        <Text style={styles.sectionTitle}>АККАУНТ</Text>
+        <View style={styles.group}>
+          <SettingLink
+            icon="qr-code-outline"
+            title="Войти на другом устройстве"
+            subtitle="Подтвердите вход на ПК по QR-коду"
+            onPress={() => router.push('/qr-login')}
+          />
+        </View>
+        <View style={styles.emailBlock}>
+          <Text style={styles.emailTitle}>Email для восстановления</Text>
+          <Text style={styles.emailHint}>
+            {emailBound ? `Привязан: ${emailBound}` : 'Не привязан'}
+          </Text>
+          <AuthInput
+            icon="mail-outline"
+            placeholder="email@example.com"
+            autoCapitalize="none"
+            autoCorrect={false}
+            keyboardType="email-address"
+            value={email}
+            onChangeText={setEmail}
+          />
+          {!!emailErr && <Text style={styles.emailError}>{emailErr}</Text>}
+          <PrimaryButton
+            label={emailBound ? 'Сменить email' : 'Привязать email'}
+            onPress={handleEmail}
+            loading={emailSaving}
           />
         </View>
 
@@ -208,6 +277,14 @@ const stylesFor = (colors: ThemeColors) => StyleSheet.create({
   group: {
     backgroundColor: colors.bgWhite,
   },
+  emailBlock: {
+    paddingHorizontal: 20,
+    paddingVertical: 14,
+    gap: 10,
+  },
+  emailTitle: { fontSize: 15, fontWeight: '600', color: colors.textPrimary },
+  emailHint: { fontSize: 12, color: colors.textMuted },
+  emailError: { color: colors.danger, fontSize: 13 },
   logout: {
     flexDirection: 'row',
     alignItems: 'center',

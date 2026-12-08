@@ -37,6 +37,13 @@
         }
       ],
       [
+        "expo-camera",
+        {
+          "cameraPermission": "Разрешите Aurora использовать камеру, чтобы входить на других устройствах по QR-коду.",
+          "recordAudioAndroid": false
+        }
+      ],
+      [
         "expo-notifications",
         {
           "defaultChannel": "messages"

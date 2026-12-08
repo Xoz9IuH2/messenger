@@ -19,6 +19,7 @@ import { MessageBubble } from '../../components/MessageBubble';
 import { MessageInput } from '../../components/MessageInput';
 import { ConfirmModal } from '../../components/ConfirmModal';
 import { useChatMessages, ChatMessage } from '../../hooks/useChats';
+import { usePresence } from '../../lib/presence-context';
 import { toInitials } from '../../lib/format';
 import type { ThemeColors } from '../../theme/colors';
 import { useStyles, useThemeColors } from '../../theme/theme';
@@ -32,6 +33,7 @@ export default function ChatScreen() {
   const colors = useThemeColors();
   const styles = useStyles(stylesFor);
   const { id } = useLocalSearchParams<{ id: string }>();
+  const { isOnline } = usePresence();
   const {
     messages,
     chat,
@@ -127,6 +129,11 @@ export default function ChatScreen() {
 
   const initials = toInitials(roomTitle);
 
+  const isPrivateChat = chat?.type === 'private';
+  const peerOnline = isPrivateChat
+    ? isOnline(chat?.id, chat?.peer?.id)
+    : false;
+
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
       <KeyboardAvoidingView
@@ -145,14 +152,18 @@ export default function ChatScreen() {
             <Ionicons name="chevron-back" size={26} color={colors.textPrimary} />
           </Pressable>
 
-          <Avatar initials={initials || '?'} size={40} />
+          <Avatar initials={initials || '?'} size={40} online={peerOnline} />
 
           <View style={{ flex: 1, marginLeft: 10 }}>
             <Text style={styles.name} numberOfLines={1}>
               {roomTitle}
             </Text>
-            <Text style={styles.status}>
-              {chat?.type === 'private' ? 'личный чат' : 'общий чат'}
+            <Text style={[styles.status, peerOnline && styles.statusOnline]}>
+              {isPrivateChat
+                ? peerOnline
+                  ? 'в сети'
+                  : 'не в сети'
+                : 'общий чат'}
             </Text>
           </View>
         </View>
@@ -277,6 +288,7 @@ const stylesFor = (colors: ThemeColors) => StyleSheet.create({
   back: { padding: 4 },
   name: { fontSize: 16, fontWeight: '700', color: colors.textPrimary },
   status: { fontSize: 12, color: colors.textMuted, marginTop: 1 },
+  statusOnline: { color: colors.success, fontWeight: '600' },
   list: { paddingHorizontal: 16, paddingVertical: 12, gap: 2 },
   center: {
     flex: 1,

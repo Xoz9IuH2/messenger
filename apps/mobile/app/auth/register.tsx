@@ -9,7 +9,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Link, router } from 'expo-router';
-import { Limits } from '@messenger/shared';
+import { Limits, isValidEmail } from '@messenger/shared';
 import { AuthInput } from '../../components/AuthInput';
 import { PrimaryButton } from '../../components/PrimaryButton';
 import { useAuth } from '../../hooks/useAuth';
@@ -20,6 +20,7 @@ import { stripAt } from '../../lib/format';
 export default function RegisterScreen() {
   const styles = useStyles(stylesFor);
   const [username, setUsername] = useState('');
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [password2, setPassword2] = useState('');
   const { register, loading, error } = useAuth();
@@ -28,9 +29,20 @@ export default function RegisterScreen() {
   const handleRegister = async () => {
     setLocalError(null);
     const cleanUsername = stripAt(username);
+    const cleanEmail = email.trim();
 
     if (cleanUsername.length < Limits.usernameMin) {
       setLocalError(`Имя от ${Limits.usernameMin} символов`);
+      return;
+    }
+    if (cleanUsername.length > Limits.usernameMax) {
+      setLocalError(`Имя до ${Limits.usernameMax} символов`);
+      return;
+    }
+    if (!isValidEmail(cleanEmail)) {
+      setLocalError(
+        'Укажите корректный email — он нужен для восстановления пароля',
+      );
       return;
     }
     if (password.length < Limits.passwordMin) {
@@ -43,7 +55,7 @@ export default function RegisterScreen() {
     }
 
     try {
-      await register(cleanUsername, password);
+      await register(cleanUsername, password, cleanEmail);
       router.replace('/(tabs)');
     } catch {
       // ошибка в error
@@ -70,6 +82,15 @@ export default function RegisterScreen() {
               autoCorrect={false}
               value={username}
               onChangeText={setUsername}
+            />
+            <AuthInput
+              icon="mail-outline"
+              placeholder="Email"
+              keyboardType="email-address"
+              autoCapitalize="none"
+              autoCorrect={false}
+              value={email}
+              onChangeText={setEmail}
             />
             <AuthInput
               icon="lock-closed-outline"

@@ -18,6 +18,22 @@ config.resolver.nodeModulesPaths = [
   path.resolve(workspaceRoot, 'node_modules'),
 ];
 
+// 3. packages/shared собирается под NodeNext, поэтому в его исходниках импорты
+//    пишутся как './x.js', хотя на диске лежит './x.ts'. tsc и Vite (web) это
+//    разрешают, а Metro — нет. Если './x.js' не найден, пробуем './x'.
+const defaultResolve = config.resolver.resolveRequest;
+config.resolver.resolveRequest = (context, moduleName, platform) => {
+  const resolve = defaultResolve ?? context.resolveRequest;
+  const isRelative = moduleName.startsWith('./') || moduleName.startsWith('../');
 
+  if (isRelative && moduleName.endsWith('.js')) {
+    try {
+      return resolve(context, moduleName, platform);
+    } catch {
+      return resolve(context, moduleName.slice(0, -'.js'.length), platform);
+    }
+  }
+  return resolve(context, moduleName, platform);
+};
 
 module.exports = config;

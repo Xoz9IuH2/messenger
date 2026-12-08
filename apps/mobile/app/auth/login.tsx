@@ -20,6 +20,7 @@ import { stripAt } from '../../lib/format';
 export default function LoginScreen() {
   const styles = useStyles(stylesFor);
   const [username, setUsername] = useState('');
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const { login, loading, error } = useAuth();
   const [localError, setLocalError] = useState<string | null>(null);
@@ -27,8 +28,19 @@ export default function LoginScreen() {
   const handleLogin = async () => {
     setLocalError(null);
     const cleanUsername = stripAt(username);
+    const cleanEmail = email.trim();
 
-    if (cleanUsername.length < Limits.usernameMin) {
+    // Вход: пользователь сам выбирает — имя пользователя или email.
+    const filled = [cleanUsername, cleanEmail].filter(Boolean);
+    if (filled.length === 0) {
+      setLocalError('Введите имя пользователя или email');
+      return;
+    }
+    if (filled.length > 1) {
+      setLocalError('Заполните только одно поле: имя или email');
+      return;
+    }
+    if (cleanUsername && cleanUsername.length < Limits.usernameMin) {
       setLocalError(`Имя от ${Limits.usernameMin} символов`);
       return;
     }
@@ -38,7 +50,7 @@ export default function LoginScreen() {
     }
 
     try {
-      await login(cleanUsername, password);
+      await login(cleanUsername || cleanEmail, password);
       router.replace('/(tabs)');
     } catch {
       // ошибка в error из useAuth
@@ -63,12 +75,24 @@ export default function LoginScreen() {
           <View style={styles.form}>
             <AuthInput
               icon="at-outline"
-              placeholder="@username"
+              placeholder="Имя пользователя"
               autoCapitalize="none"
               autoCorrect={false}
               value={username}
               onChangeText={setUsername}
             />
+            <AuthInput
+              icon="mail-outline"
+              placeholder="Email"
+              keyboardType="email-address"
+              autoCapitalize="none"
+              autoCorrect={false}
+              value={email}
+              onChangeText={setEmail}
+            />
+            <Text style={styles.hint}>
+              Заполните имя пользователя или email — по чему удобнее
+            </Text>
             <AuthInput
               icon="lock-closed-outline"
               placeholder={`Пароль (от ${Limits.passwordMin} символов)`}
@@ -90,12 +114,19 @@ export default function LoginScreen() {
           </View>
 
           <View style={styles.footer}>
-            <Text style={styles.footerText}>Нет аккаунта? </Text>
-            <Link href="/auth/register" asChild>
+            <Link href="/auth/forgot-password" asChild>
               <Pressable>
-                <Text style={styles.link}>Зарегистрироваться</Text>
+                <Text style={styles.link}>Забыли пароль?</Text>
               </Pressable>
             </Link>
+            <View style={styles.footerRow}>
+              <Text style={styles.footerText}>Нет аккаунта? </Text>
+              <Link href="/auth/register" asChild>
+                <Pressable>
+                  <Text style={styles.link}>Зарегистрироваться</Text>
+                </Pressable>
+              </Link>
+            </View>
           </View>
         </View>
       </KeyboardAvoidingView>
@@ -121,7 +152,12 @@ const stylesFor = (colors: ThemeColors) => StyleSheet.create({
   subtitle: { fontSize: 14, color: colors.textMuted, marginTop: 4 },
   form: { gap: 12 },
   error: { color: colors.danger, fontSize: 13, textAlign: 'center' },
+  hint: { color: colors.textMuted, fontSize: 12, textAlign: 'center' },
   footer: {
+    alignItems: 'center',
+    gap: 8,
+  },
+  footerRow: {
     flexDirection: 'row',
     justifyContent: 'center',
     alignItems: 'center',
