@@ -106,6 +106,11 @@ export function MessageContent({
           <>
             {formatTime(m.createdAt)}
             {m.editedAt ? <span className="msg-edited"> · изменено</span> : null}
+            {mine ? (
+              <span className={`msg-status ${m.readAt ? 'read' : m.deliveredAt ? 'delivered' : 'sent'}`} title={m.readAt ? 'Прочитано' : m.deliveredAt ? 'Доставлено' : 'Отправлено'}>
+                {m.readAt || m.deliveredAt ? ' ✓✓' : ' ✓'}
+              </span>
+            ) : null}
           </>
         )}
       </span>

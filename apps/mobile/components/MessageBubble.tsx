@@ -17,6 +17,15 @@ interface Props {
   pending?: boolean;
   /** Отправка не удалась — тап повторяет. */
   failed?: boolean;
+  /** Статус доставки/прочтения для исходящих. */
+  deliveredAt?: string | null;
+  readAt?: string | null;
+  /** Вложение (простое отображение). */
+  attachmentName?: string | null;
+  /** Реакции. */
+  reactions?: { emoji: string; count: number; mine: boolean }[];
+  /** Переслано от. */
+  forwardedFrom?: string | null;
   onRetry?: () => void;
   onLongPress?: () => void;
 }
@@ -30,6 +39,11 @@ export function MessageBubble({
   edited,
   pending,
   failed,
+  deliveredAt,
+  readAt,
+  attachmentName,
+  reactions,
+  forwardedFrom,
   onRetry,
   onLongPress,
 }: Props) {
@@ -63,6 +77,11 @@ export function MessageBubble({
             failed && styles.failedBubble,
           ]}
         >
+          {forwardedFrom ? (
+            <Text style={[styles.replyText, outgoing ? styles.outTime : styles.inTime]} numberOfLines={1}>
+              ↗ Переслано от @{forwardedFrom}
+            </Text>
+          ) : null}
           {replyTo ? (
             <View
               style={[
@@ -87,9 +106,21 @@ export function MessageBubble({
               </Text>
             </View>
           ) : null}
-          <Text style={[styles.text, outgoing ? styles.outText : styles.inText]}>
-            {text}
-          </Text>
+          {attachmentName ? (
+            <Text style={[styles.replyText, outgoing ? styles.outTime : styles.inTime]} numberOfLines={1}>
+              📎 {attachmentName}
+            </Text>
+          ) : null}
+          {text ? <Text style={[styles.text, outgoing ? styles.outText : styles.inText]}>{text}</Text> : null}
+          {reactions && reactions.length > 0 ? (
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 4, marginTop: 4 }}>
+              {reactions.map((r) => (
+                <Text key={r.emoji} style={[styles.replyText, outgoing ? styles.outTime : styles.inTime]}>
+                  {r.emoji} {r.count}
+                </Text>
+              ))}
+            </View>
+          ) : null}
           <View style={styles.meta}>
             {status}
             {edited ? (
@@ -102,7 +133,7 @@ export function MessageBubble({
             <Text
               style={[styles.time, outgoing ? styles.outTime : styles.inTime]}
             >
-              {time}
+              {time}{outgoing && !pending && !failed ? (readAt ? ' ✓✓' : deliveredAt ? ' ✓✓' : ' ✓') : ''}
             </Text>
           </View>
         </View>

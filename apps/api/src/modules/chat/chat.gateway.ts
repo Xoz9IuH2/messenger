@@ -16,6 +16,7 @@ import {
   type RoomDeletedPayload,
   type RoomUpdatedPayload,
   type SendMessagePayload,
+  type TypingPayload,
   type WsError,
 } from '@messenger/shared';
 import { Server, Socket } from 'socket.io';
@@ -38,6 +39,7 @@ import {
   type RoomDeletedEvent,
   type RoomUpdatedEvent,
 } from '../rooms/rooms.service.js';
+import { ROOM_READ_EVENT, type RoomReadEvent } from '../rooms/rooms.controller.js';
 import { UsersService } from '../users/users.service.js';
 import { PushSenderService } from '../push/push-sender.service.js';
 import { PresenceService } from './presence.service.js';
@@ -158,6 +160,21 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     if (user) {
       this.presence.leave(client, user, roomId);
     }
+  }
+
+  @SubscribeMessage(WsEvents.Typing)
+  async handleTyping(
+    @MessageBody() body: unknown,
+    @ConnectedSocket() client: Socket,
+  ): Promise<void> {
+    const user = readUser(client);
+    if (!user) return;
+    const { roomId, isTyping } = readTyping(body);
+    if (!roomId) return;
+    const isMember = await this.roomsService.isMember(roomId, user.id);
+    if (!isMember) return;
+    const payload: TypingPayload = { roomId, userId: user.id, username: user.username, isTyping };
+    client.to(roomId).emit(WsEvents.Typing, payload);
   }
 
   @SubscribeMessage(WsEvents.MessageSend)
@@ -284,6 +301,16 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     );
   }
 
+  @OnEvent(ROOM_READ_EVENT)
+  handleRoomRead(event: RoomReadEvent): void {
+    this.server.to(event.roomId).emit(WsEvents.MessageStatus, {
+      roomId: event.roomId,
+      messageIds: event.messageIds,
+      readAt: event.readAt,
+      deliveredAt: event.readAt,
+    });
+  }
+
   /**
    * Сообщение отредактировали через REST: рассылаем новую версию всем, кто
    * сидит в сокет-комнате чата, чтобы текст и метка «изменено» обновились без
@@ -357,4 +384,13 @@ function readMessage(body: unknown): {
     attachmentId:
       typeof attachmentId === 'string' && attachmentId ? attachmentId : undefined,
   };
+}
+
+
+function readTyping(body: unknown): { roomId: string | null; isTyping: boolean } {
+  if (!body || typeof body !== 'object') return { roomId: null, isTyping: false };
+  const payload = body as Record<string, unknown>;
+  const roomId = typeof payload.roomId === 'string' ? payload.roomId : null;
+  const isTyping = payload.isTyping === true;
+  return { roomId, isTyping };
 }

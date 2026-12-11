@@ -141,20 +141,28 @@ export class RoomsService implements OnApplicationBootstrap {
       .filter((room) => room.type === RoomType.Private)
       .map((room) => room.id);
 
-    const [peers, lastMessages, unread] = await Promise.all([
+    const [peers, lastMessages, unread, myMemberships] = await Promise.all([
       this.peersByRoom(privateIds, userId),
       this.lastMessagesByRoom(roomIds),
       this.unreadCountsByRoom(roomIds, userId),
+      this.members.find({ where: { userId, roomId: In(roomIds) } as any }),
     ]);
+    const myByRoom = new Map(myMemberships.map((m) => [m.roomId, m]));
 
-    return rooms.map((room) =>
-      toSharedRoom(
+    return rooms.map((room) => {
+      const my = myByRoom.get(room.id);
+      return toSharedRoom(
         room,
         peers.get(room.id) ?? null,
         lastMessages.get(room.id) ?? null,
         unread.get(room.id) ?? 0,
-      ),
-    );
+        !!my?.pinnedAt,
+        my?.muted ?? false,
+      );
+    }).sort((a, b) => {
+      if ((a.pinned ?? false) !== (b.pinned ?? false)) return a.pinned ? -1 : 1;
+      return compareRooms(a, b);
+    });
   }
 
   /** Кто собеседник в каждой личке: любой участник, кроме меня самого. */
@@ -259,9 +267,24 @@ export class RoomsService implements OnApplicationBootstrap {
   }
 
   /** Отметить чат прочитанным: точка отсчёта непрочитанных сдвигается на «сейчас». */
-  async markRead(roomId: string, userId: string): Promise<void> {
+  async markRead(roomId: string, userId: string): Promise<string[]> {
     await this.assertMember(roomId, userId);
-    await this.members.update({ roomId, userId }, { lastReadAt: new Date() });
+    const now = new Date();
+    await this.members.update({ roomId, userId }, { lastReadAt: now });
+
+    // Помечаем чужие сообщения как прочитанные (и доставленные) — для статусов.
+    const result = await this.members.manager.query(
+      `UPDATE "messages"
+          SET "readAt" = $1,
+              "deliveredAt" = COALESCE("deliveredAt", $1)
+        WHERE "roomId" = $2
+          AND "authorId" <> $3
+          AND "deletedAt" IS NULL
+          AND "readAt" IS NULL
+      RETURNING "id"`,
+      [now.toISOString(), roomId, userId],
+    );
+    return (result as Array<{ id: string }>).map((r) => r.id);
   }
 
   async getRoomForMember(roomId: string, userId: string): Promise<Room> {
@@ -283,6 +306,25 @@ export class RoomsService implements OnApplicationBootstrap {
       order: { joinedAt: 'ASC' },
     });
     return members.map((member) => toSharedMember(member, member.user.username));
+  }
+
+  async updateSettings(
+    roomId: string,
+    userId: string,
+    patch: { pinned?: boolean; muted?: boolean },
+  ): Promise<Room> {
+    await this.assertMember(roomId, userId);
+    const update: Partial<RoomMemberEntity> = {};
+    if (typeof patch.pinned === 'boolean') {
+      update.pinnedAt = patch.pinned ? new Date() : null;
+    }
+    if (typeof patch.muted === 'boolean') {
+      update.muted = patch.muted;
+    }
+    if (Object.keys(update).length > 0) {
+      await this.members.update({ roomId, userId }, update);
+    }
+    return this.getRoomForMember(roomId, userId);
   }
 
   // --- Личка ---
@@ -547,6 +589,8 @@ function toSharedRoom(
   peer: RoomPeer | null,
   lastMessage: RoomLastMessage | null,
   unreadCount: number,
+  pinned = false,
+  muted = false,
 ): Room {
   return {
     id: room.id,
@@ -557,6 +601,8 @@ function toSharedRoom(
     peer,
     lastMessage,
     unreadCount,
+    pinned,
+    muted,
   };
 }
 

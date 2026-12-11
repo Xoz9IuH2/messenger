@@ -12,11 +12,14 @@ import {
   roomDisplayName,
   roomPreviewText,
   WsEvents,
+  type Attachment,
   type Message,
   type MessagePage,
+  type MessageStatusPayload,
   type Room,
   type RoomDeletedPayload,
   type SendMessagePayload,
+  type TypingPayload,
   type WsError,
 } from '@messenger/shared';
 
@@ -47,6 +50,12 @@ export interface ChatMessage {
   pending?: boolean;
   /** Отправка не удалась — можно повторить тапом. */
   failed?: boolean;
+  attachment?: { id: string; name: string; mime: string; size: number; url: string } | null;
+  reactions?: { emoji: string; userIds: string[] }[];
+  forwardedFrom?: { id: string; authorUsername: string } | null;
+  deliveredAt?: string | null;
+  readAt?: string | null;
+  createdAt?: string;
 }
 
 export interface ChatMessagesState {
@@ -57,11 +66,15 @@ export interface ChatMessagesState {
   hasMore: boolean;
   error: string | null;
   deleted: boolean;
-  sendMessage: (text: string, replyTo?: ChatMessage | null) => void;
+  typingUsers: string[];
+  sendMessage: (text: string, replyTo?: ChatMessage | null, attachment?: Attachment | null) => void;
   retryMessage: (id: string) => void;
   loadOlder: () => Promise<void>;
   editMessage: (id: string, text: string) => Promise<void>;
   deleteMessage: (id: string) => Promise<void>;
+  toggleReaction: (id: string, emoji: string) => Promise<void>;
+  forwardMessage: (id: string, toRoomId: string) => Promise<void>;
+  emitTyping: (isTyping: boolean) => void;
   reload: () => void;
 }
 
@@ -117,6 +130,12 @@ function toChatMessage(m: Message, myUserId: string): ChatMessage {
         }
       : null,
     edited: m.editedAt !== null,
+    attachment: m.attachment ?? null,
+    reactions: m.reactions ?? [],
+    forwardedFrom: m.forwardedFrom ?? null,
+    deliveredAt: m.deliveredAt ?? null,
+    readAt: m.readAt ?? null,
+    createdAt: m.createdAt,
   };
 }
 
@@ -312,8 +331,10 @@ export function useChatMessages(chatId: string): ChatMessagesState {
   const [error, setError] = useState<string | null>(null);
   const [deleted, setDeleted] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
+  const [typingUsers, setTypingUsers] = useState<string[]>([]);
 
   const socketRef = useRef<ReturnType<typeof getSocket>>(null);
+  const lastTypingSentRef = useRef(0);
   const messagesRef = useRef<ChatMessage[]>([]);
   const myIdRef = useRef('');
   const myNameRef = useRef('');
@@ -349,6 +370,7 @@ export function useChatMessages(chatId: string): ChatMessagesState {
         roomId: chatId,
         text: entry.text,
         replyToId: entry.replyToId,
+        attachmentId: (entry as any).attachmentId,
       };
       socket.emit(WsEvents.MessageSend, payload);
       entry.emitted = true;
@@ -356,9 +378,9 @@ export function useChatMessages(chatId: string): ChatMessagesState {
   }, [chatId]);
 
   const sendMessage = useCallback(
-    (text: string, replyTo?: ChatMessage | null) => {
+    (text: string, replyTo?: ChatMessage | null, attachment?: Attachment | null) => {
       const trimmed = text.trim();
-      if (!trimmed) return;
+      if (!trimmed && !attachment) return;
       tempCounter += 1;
       const tempId = `tmp-${Date.now()}-${tempCounter}`;
       const optimistic: ChatMessage = {
@@ -376,10 +398,17 @@ export function useChatMessages(chatId: string): ChatMessagesState {
           : null,
         edited: false,
         pending: true,
+        attachment: attachment ?? null,
+        reactions: [],
+        forwardedFrom: null,
+        deliveredAt: null,
+        readAt: null,
+        createdAt: new Date().toISOString(),
       };
       pendingRef.current.set(tempId, {
         text: trimmed,
         replyToId: replyTo?.id,
+        attachmentId: attachment?.id,
         emitted: false,
       });
       applyMessages((prev) => [...prev, optimistic]);
@@ -546,7 +575,23 @@ export function useChatMessages(chatId: string): ChatMessagesState {
       socket.on(WsEvents.MessageNew, handleNew);
       socket.on(WsEvents.Error, handleError);
       socket.on(WsEvents.RoomDeleted, handleDeleted);
+      const handleTyping = (p: TypingPayload) => {
+        if (!mounted || p.roomId !== chatId || p.userId === myIdRef.current) return;
+        setTypingUsers((prev) => {
+          if (p.isTyping) return prev.includes(p.username) ? prev : [...prev, p.username];
+          return prev.filter((n) => n !== p.username);
+        });
+        if (p.isTyping) setTimeout(() => setTypingUsers((prev) => prev.filter((n) => n !== p.username)), 3500);
+      };
+      const handleStatus = (p: MessageStatusPayload) => {
+        if (!mounted || p.roomId !== chatId) return;
+        const ids = new Set(p.messageIds);
+        applyMessages((prev) => prev.map((m) => ids.has(m.id) ? { ...m, deliveredAt: p.deliveredAt ?? m.deliveredAt, readAt: p.readAt ?? m.readAt } : m));
+      };
+
       socket.on(WsEvents.MessageUpdated, handleUpdated);
+      socket.on(WsEvents.Typing, handleTyping);
+      socket.on(WsEvents.MessageStatus, handleStatus);
 
       // Досылаем то, что не успело уйти, и повторяем после реконнекта.
       flushPending();
@@ -556,6 +601,8 @@ export function useChatMessages(chatId: string): ChatMessagesState {
         socket.off(WsEvents.Error, handleError);
         socket.off(WsEvents.RoomDeleted, handleDeleted);
         socket.off(WsEvents.MessageUpdated, handleUpdated);
+        socket.off(WsEvents.Typing, handleTyping);
+        socket.off(WsEvents.MessageStatus, handleStatus);
         detachSocket = null;
       };
     };
@@ -618,6 +665,34 @@ export function useChatMessages(chatId: string): ChatMessagesState {
     };
   }, [chatId, reloadKey, applyMessages, flushPending]);
 
+  const toggleReaction = useCallback(async (id: string, emoji: string) => {
+    try {
+      const msg = messagesRef.current.find((m) => m.id === id);
+      const mine = msg?.reactions?.find((r) => r.emoji === emoji)?.userIds?.includes(myIdRef.current);
+      if (mine) {
+        await apiRequest<void>(`/rooms/${chatId}/messages/${id}/reactions/${encodeURIComponent(emoji)}`, { method: 'DELETE' });
+      } else {
+        await apiRequest<Message>(`/rooms/${chatId}/messages/${id}/reactions`, { method: 'POST', body: { emoji } });
+      }
+      // actual update comes via message:updated socket event
+    } catch (e: unknown) {
+      setError(errorMessage(e, 'Не удалось поставить реакцию'));
+    }
+  }, [chatId]);
+
+  const forwardMessage = useCallback(async (id: string, toRoomId: string) => {
+    await apiRequest<Message>(`/rooms/${chatId}/messages/${id}/forward`, { method: 'POST', body: { toRoomId } });
+  }, [chatId]);
+
+  const emitTyping = useCallback((isTyping: boolean) => {
+    const socket = socketRef.current;
+    if (!socket || !socket.connected) return;
+    const now = Date.now();
+    if (isTyping && now - lastTypingSentRef.current < 1500) return;
+    lastTypingSentRef.current = now;
+    socket.emit(WsEvents.Typing, { roomId: chatId, isTyping });
+  }, [chatId]);
+
   return {
     messages,
     chat,
@@ -626,6 +701,10 @@ export function useChatMessages(chatId: string): ChatMessagesState {
     hasMore,
     error,
     deleted,
+    typingUsers,
+    toggleReaction,
+    forwardMessage,
+    emitTyping,
     sendMessage,
     retryMessage,
     loadOlder,

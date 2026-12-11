@@ -426,6 +426,8 @@ function toSharedMessage(message: Message, reactions: MessageReaction[] = []): S
           authorUsername: message.forwardedFromAuthorUsername ?? '',
         }
       : null,
+    deliveredAt: message.deliveredAt ? message.deliveredAt.toISOString() : null,
+    readAt: message.readAt ? message.readAt.toISOString() : null,
   };
 }
 
