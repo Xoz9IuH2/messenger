@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "1006346908298",
+    "project_id": "mess-1e39c",
+    "storage_bucket": "mess-1e39c.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:1006346908298:android:86ff6e606593f56c59b373",
+        "android_client_info": {
+          "package_name": "com.xoz9iuh2.aurora"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDY0zHrW6sIp2xd0w4gLE0rUiT7m_b8M9Q"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
