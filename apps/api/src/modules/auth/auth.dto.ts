@@ -1,6 +1,7 @@
 import { Transform } from 'class-transformer';
 import {
   IsEmail,
+  IsOptional,
   IsString,
   Length,
   MaxLength,
@@ -38,12 +39,12 @@ export class RegisterDto {
    * Пустое значение или неверный формат — 400.
    */
   @Transform(trimString)
-  @IsString({ message: 'email должен быть строкой' })
+  @IsOptional()
   @IsEmail({}, { message: 'Некорректный email' })
   @MaxLength(Limits.emailMax, {
     message: `email должен быть не длиннее ${Limits.emailMax} символов`,
   })
-  email!: string;
+  email?: string;
 }
 
 export class LoginDto {

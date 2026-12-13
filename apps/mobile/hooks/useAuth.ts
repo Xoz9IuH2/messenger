@@ -40,13 +40,13 @@ export function useAuth() {
     }
   };
 
-  const register = async (username: string, password: string, email: string) => {
+  const register = async (username: string, password: string, email?: string) => {
     setLoading(true);
     setError(null);
     try {
       await apiRequest<AuthUser>('/auth/register', {
         method: 'POST',
-        body: { username, password, email },
+        body: email ? { username, password, email } : { username, password },
       });
       return await login(username, password);
     } catch (e: unknown) {

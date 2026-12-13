@@ -230,9 +230,9 @@ const registerNoEmail = await api('POST', '/auth/register', {
   password: PASSWORD,
 });
 check(
-  'регистрация без email -> 400 (почта обязательна)',
-  registerNoEmail.status === 400,
-  `код ${registerNoEmail.status}`,
+  'регистрация без email проходит (email необязателен)',
+  registerNoEmail.status === 201 || registerNoEmail.status === 200,
+  `код ${registerNoEmail.status}, ${registerNoEmail.body?.message ?? ''}`,
 );
 
 const mailRegister = await api('POST', '/auth/register', {

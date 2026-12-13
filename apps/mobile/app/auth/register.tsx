@@ -39,10 +39,9 @@ export default function RegisterScreen() {
       setLocalError(`Имя до ${Limits.usernameMax} символов`);
       return;
     }
-    if (!isValidEmail(cleanEmail)) {
-      setLocalError(
-        'Укажите корректный email — он нужен для восстановления пароля',
-      );
+    // Email необязателен: без него аккаунт работает, но пароль не восстановить.
+    if (cleanEmail.length > 0 && !isValidEmail(cleanEmail)) {
+      setLocalError('Некорректный email. Оставьте поле пустым, если не хотите указывать');
       return;
     }
     if (password.length < Limits.passwordMin) {
@@ -55,7 +54,7 @@ export default function RegisterScreen() {
     }
 
     try {
-      await register(cleanUsername, password, cleanEmail);
+      await register(cleanUsername, password, cleanEmail || undefined);
       router.replace('/(tabs)');
     } catch {
       // ошибка в error
@@ -85,7 +84,7 @@ export default function RegisterScreen() {
             />
             <AuthInput
               icon="mail-outline"
-              placeholder="Email"
+              placeholder="Email (необязательно)"
               keyboardType="email-address"
               autoCapitalize="none"
               autoCorrect={false}
