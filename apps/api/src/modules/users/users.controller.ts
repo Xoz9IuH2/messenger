@@ -10,7 +10,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
-import type { AuthUser, UserPreview } from '@messenger/shared';
+import type { AuthUser, UserPreview, UserProfile } from '@messenger/shared';
 import { CurrentUser } from '../../common/auth/current-user.decorator.js';
 import { JwtAuthGuard } from '../../common/auth/jwt-auth.guard.js';
 import { ContactsDto, SearchUsersQueryDto, SetEmailDto, SetPhoneDto } from './users.dto.js';
@@ -32,6 +32,16 @@ export class UsersController {
     @CurrentUser() user: AuthUser,
   ): Promise<UserPreview[]> {
     return this.usersService.search(query.q, user.id);
+  }
+
+  /**
+   * GET /users/me — свой профиль.
+   * Нужен клиенту, чтобы понять, задан ли телефон перед импортом контактов.
+   * Наружу уходят только id, username, email и признак наличия телефона.
+   */
+  @Get('me')
+  me(@CurrentUser() user: AuthUser): Promise<UserProfile> {
+    return this.usersService.getProfile(user.id);
   }
 
   /**

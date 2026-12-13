@@ -135,6 +135,22 @@ check(
   (await api('POST', '/auth/login', { username: 'ALICE', password: PASSWORD })).status === 201,
 );
 
+// --- Профиль: GET /users/me (нужен мобилке перед импортом контактов) ---
+const meBefore = await api('GET', '/users/me', undefined, alice.token);
+check(
+  'GET /users/me отдаёт свой профиль',
+  meBefore.status === 200 && meBefore.body?.username === alice.user.username,
+  `код ${meBefore.status}, username ${meBefore.body?.username}`,
+);
+check(
+  'GET /users/me без телефона -> phoneHash null',
+  meBefore.status === 200 && meBefore.body?.phoneHash === null,
+  `phoneHash: ${String(meBefore.body?.phoneHash)}`,
+);
+
+const meNoAuth = await api('GET', '/users/me');
+check('GET /users/me без JWT -> 401', meNoAuth.status === 401, `код ${meNoAuth.status}`);
+
 // --- Push-токены: привязка устройства и перепривязка при смене аккаунта ---
 // Токен уникален на прогон: в базе могли остаться строки от прошлых запусков.
 const deviceToken = `smoke-device-${RUN}-${Date.now()}`;

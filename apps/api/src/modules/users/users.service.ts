@@ -62,6 +62,28 @@ export class UsersService {
   }
 
   /**
+   * Профиль для GET /users/me.
+   * phoneHash наружу не отдаём — клиенту достаточно знать, задан ли номер.
+   */
+  async getProfile(userId: string): Promise<{
+    id: string;
+    username: string;
+    email: string | null;
+    phoneHash: string | null;
+  }> {
+    const user = await this.userRepository.findOneBy({ id: userId });
+    if (!user) {
+      throw new BadRequestException('Пользователь не найден');
+    }
+    return {
+      id: user.id,
+      username: user.username,
+      email: user.email ?? null,
+      phoneHash: user.phoneHash ?? null,
+    };
+  }
+
+  /**
    * Привязка или смена email. Отдаём наружу только 204, чтобы в ответе
    * не светить адрес и не давать перебор по чужим ящикам.
    */

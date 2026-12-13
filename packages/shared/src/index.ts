@@ -11,6 +11,17 @@ export * from './format.js';
 export * from './chat.js';
 
 // --- Пользователь ---
+/**
+ * Свой профиль (GET /users/me).
+ * phoneHash отдаётся как признак «номер задан» — сам номер на сервере не хранится.
+ */
+export interface UserProfile {
+  id: string;
+  username: string;
+  email: string | null;
+  phoneHash: string | null;
+}
+
 export interface User {
   id: string;
   username: string;
