@@ -73,9 +73,7 @@
       }
     },
     "owner": "xoz9iuh",
-    "runtimeVersion": {
-      "policy": "appVersion"
-    },
+    "runtimeVersion": "1.0.0",
     "updates": {
       "url": "https://u.expo.dev/5b2c9c8a-3add-44e9-a123-ac46a466d3f1",
       "fallbackToCacheTimeout": 0,

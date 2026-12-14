@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException, Injectable } from '@nestjs/common';
+import * as bcrypt from 'bcryptjs';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Limits, normalizePhone, type UserPreview } from '@messenger/shared';
 import { In, QueryFailedError, Repository } from 'typeorm';
@@ -87,6 +88,43 @@ export class UsersService {
    * Привязка или смена email. Отдаём наружу только 204, чтобы в ответе
    * не светить адрес и не давать перебор по чужим ящикам.
    */
+  /**
+   * Удаляет аккаунт вместе со всеми данными.
+   *
+   * Каскад настроен в схеме: комнаты, сообщения, токены устройств, контакты
+   * и токены сброса уходят вместе с пользователем. Проверка пароля —
+   * в контроллере, чтобы случайное нажатие не убило аккаунт.
+   */
+  /**
+   * Удаление аккаунта с подтверждением пароля.
+   *
+   * Пароль проверяется здесь, а не в контроллере: так правило нельзя
+   * обойти, вызвав deleteAccount напрямую из другого места.
+   */
+  async deleteAccountWithPassword(
+    userId: string,
+    password: string,
+  ): Promise<void> {
+    const user = await this.userRepository.findOneBy({ id: userId });
+    if (!user) {
+      throw new BadRequestException('Пользователь не найден');
+    }
+
+    const ok = await bcrypt.compare(password, user.passwordHash);
+    if (!ok) {
+      throw new BadRequestException('Неверный пароль');
+    }
+
+    await this.deleteAccount(userId);
+  }
+
+  async deleteAccount(userId: string): Promise<void> {
+    const result = await this.userRepository.delete({ id: userId });
+    if (!result.affected) {
+      throw new BadRequestException('Пользователь не найден');
+    }
+  }
+
   async setEmail(userId: string, email: string): Promise<void> {
     try {
       await this.userRepository.update(

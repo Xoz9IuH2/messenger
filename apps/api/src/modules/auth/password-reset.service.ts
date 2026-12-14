@@ -100,6 +100,77 @@ export class PasswordResetService {
     this.events.emit(SESSIONS_REVOKED_EVENT, { userId: user.id } satisfies SessionsRevokedEvent);
   }
 
+  /**
+   * Запрос на смену пароля из настроек.
+   *
+   * Пользователь уже авторизован, но подтверждение всё равно идёт на email:
+   * токен помечен kind='change' и не подходит для сброса пароля.
+   */
+  async requestChange(userId: string): Promise<void> {
+    const user = await this.users.findById(userId);
+    if (!user) {
+      throw new BadRequestException('Пользователь не найден');
+    }
+    if (!user.email) {
+      throw new BadRequestException(
+        'Сначала привяжите email — на него придёт подтверждение',
+      );
+    }
+
+    await this.invalidateActiveTokens(user.id);
+
+    const token = randomBytes(32).toString('base64url');
+    await this.tokens.save(
+      this.tokens.create({
+        userId: user.id,
+        tokenHash: hashToken(token),
+        expiresAt: new Date(Date.now() + this.ttlMinutes * 60_000),
+        usedAt: null,
+        kind: 'change',
+      }),
+    );
+
+    await this.email.sendPasswordChange(
+      user.email,
+      user.username,
+      token,
+      this.ttlMinutes,
+    );
+  }
+
+  /** Подтверждение смены пароля по токену из письма. */
+  async change(token: string, password: string): Promise<void> {
+    const row = await this.tokens.findOneBy({
+      tokenHash: hashToken(token),
+      kind: 'change',
+    });
+    if (!row || row.usedAt || row.expiresAt.getTime() <= Date.now()) {
+      throw new BadRequestException(INVALID_TOKEN_MESSAGE);
+    }
+
+    const user = await this.users.findById(row.userId);
+    if (!user) {
+      throw new BadRequestException(INVALID_TOKEN_MESSAGE);
+    }
+
+    const claimed = await this.tokens.update(
+      { id: row.id, usedAt: IsNull() },
+      { usedAt: new Date() },
+    );
+    if (claimed.affected !== 1) {
+      throw new BadRequestException(INVALID_TOKEN_MESSAGE);
+    }
+
+    const passwordHash = await bcrypt.hash(password, 10);
+    await this.users.changePassword(user.id, passwordHash);
+    await this.invalidateActiveTokens(user.id);
+
+    this.events.emit(
+      SESSIONS_REVOKED_EVENT,
+      { userId: user.id } satisfies SessionsRevokedEvent,
+    );
+  }
+
   /** Помечает все неиспользованные токены пользователя как применённые. */
   private async invalidateActiveTokens(userId: string): Promise<void> {
     await this.tokens.update({ userId, usedAt: IsNull() }, { usedAt: new Date() });

@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   HttpStatus,
@@ -13,7 +14,13 @@ import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import type { AuthUser, UserPreview, UserProfile } from '@messenger/shared';
 import { CurrentUser } from '../../common/auth/current-user.decorator.js';
 import { JwtAuthGuard } from '../../common/auth/jwt-auth.guard.js';
-import { ContactsDto, SearchUsersQueryDto, SetEmailDto, SetPhoneDto } from './users.dto.js';
+import {
+  ContactsDto,
+  DeleteAccountDto,
+  SearchUsersQueryDto,
+  SetEmailDto,
+  SetPhoneDto,
+} from './users.dto.js';
 import { UsersService } from './users.service.js';
 
 /** Только под токеном: список людей и поиск нужны для входа в чат, а не публичные данные. */
@@ -53,6 +60,21 @@ export class UsersController {
   @HttpCode(HttpStatus.NO_CONTENT)
   async setMyPhone(@Body() body: SetPhoneDto, @CurrentUser() user: AuthUser): Promise<void> {
     await this.usersService.setPhone(user.id, body.phone);
+  }
+
+  /**
+   * DELETE /users/me { password } — удалить аккаунт.
+   *
+   * Требует пароль: удаление необратимо. Вместе с аккаунтом удаляются
+   * сообщения, комнаты, токены устройств и контакты.
+   */
+  @Delete('me')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async deleteMe(
+    @Body() body: DeleteAccountDto,
+    @CurrentUser() user: AuthUser,
+  ): Promise<void> {
+    await this.usersService.deleteAccountWithPassword(user.id, body.password);
   }
 
   /**

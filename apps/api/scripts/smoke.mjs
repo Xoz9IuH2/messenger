@@ -135,6 +135,94 @@ check(
   (await api('POST', '/auth/login', { username: 'ALICE', password: PASSWORD })).status === 201,
 );
 
+// --- Смена пароля и удаление аккаунта ---
+const changeNoAuth = await api('POST', '/auth/change-password/request');
+check(
+  'change-password/request без JWT -> 401',
+  changeNoAuth.status === 401,
+  `код ${changeNoAuth.status}`,
+);
+
+// Без привязанного email смена пароля недоступна — понятная ошибка
+const changeNoEmail = await api(
+  'POST',
+  '/auth/change-password/request',
+  undefined,
+  alice.token,
+);
+check(
+  'смена пароля без email -> 400 с пояснением',
+  changeNoEmail.status === 400,
+  `код ${changeNoEmail.status}, ${changeNoEmail.body?.message ?? ''}`,
+);
+
+const changeBadToken = await api('POST', '/auth/change-password/confirm', {
+  token: 'never-issued-token',
+  password: 'new-secret-123',
+});
+check(
+  'change-password/confirm с чужим токеном -> 400',
+  changeBadToken.status === 400,
+  `код ${changeBadToken.status}`,
+);
+
+// Удаление аккаунта: нужен пароль
+const deleteNoPassword = await api('DELETE', '/users/me', {}, alice.token);
+check(
+  'DELETE /users/me без пароля -> 400',
+  deleteNoPassword.status === 400,
+  `код ${deleteNoPassword.status}`,
+);
+
+const deleteWrongPassword = await api(
+  'DELETE',
+  '/users/me',
+  { password: 'wrong-password' },
+  alice.token,
+);
+check(
+  'DELETE /users/me с неверным паролем -> 400',
+  deleteWrongPassword.status === 400,
+  `код ${deleteWrongPassword.status}`,
+);
+
+const deleteNoAuth = await api('DELETE', '/users/me', { password: 'x' });
+check(
+  'DELETE /users/me без JWT -> 401',
+  deleteNoAuth.status === 401,
+  `код ${deleteNoAuth.status}`,
+);
+
+// Реальное удаление на отдельном пользователе
+const victim = `victim${RUN}`;
+await api('POST', '/auth/register', { username: victim, password: 'secret123' });
+const victimLogin = await api('POST', '/auth/login', {
+  username: victim,
+  password: 'secret123',
+});
+const victimToken = victimLogin.body?.accessToken;
+const victimDelete = await api(
+  'DELETE',
+  '/users/me',
+  { password: 'secret123' },
+  victimToken,
+);
+check(
+  'DELETE /users/me с верным паролем -> 204',
+  victimDelete.status === 204,
+  `код ${victimDelete.status}`,
+);
+
+const victimLoginAfter = await api('POST', '/auth/login', {
+  username: victim,
+  password: 'secret123',
+});
+check(
+  'после удаления аккаунта вход невозможен',
+  victimLoginAfter.status === 401,
+  `код ${victimLoginAfter.status}`,
+);
+
 // --- Профиль: GET /users/me (нужен мобилке перед импортом контактов) ---
 const meBefore = await api('GET', '/users/me', undefined, alice.token);
 check(

@@ -80,6 +80,34 @@ export class AuthController {
     await this.passwordReset.reset(body.token, body.password);
   }
 
+  /**
+   * POST /auth/change-password/request — запрос смены пароля из настроек.
+   *
+   * Пользователь авторизован, но подтверждение всё равно идёт на email:
+   * токен помечен kind='change' и не подходит для сброса пароля.
+   * 204 — письмо отправлено (или email не задан — тогда 400).
+   */
+  @Post('change-password/request')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @UseGuards(ThrottlerGuard)
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  async requestPasswordChange(@CurrentUser() user: AuthUser): Promise<void> {
+    await this.passwordReset.requestChange(user.id);
+  }
+
+  /**
+   * POST /auth/change-password/confirm { token, password } — применить смену.
+   *
+   * После успеха все сессии отзываются: старые токены перестают работать.
+   */
+  @Post('change-password/confirm')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @UseGuards(ThrottlerGuard)
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  async confirmPasswordChange(@Body() body: ResetPasswordDto): Promise<void> {
+    await this.passwordReset.change(body.token, body.password);
+  }
+
   // --- Вход по QR-коду: браузер создаёт запрос, телефон подтверждает ---
 
   /**
