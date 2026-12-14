@@ -89,7 +89,7 @@ export class AuthController {
    */
   @Post('change-password/request')
   @HttpCode(HttpStatus.NO_CONTENT)
-  @UseGuards(ThrottlerGuard)
+  @UseGuards(JwtAuthGuard, ThrottlerGuard)
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
   async requestPasswordChange(@CurrentUser() user: AuthUser): Promise<void> {
     await this.passwordReset.requestChange(user.id);
