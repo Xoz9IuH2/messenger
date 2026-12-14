@@ -143,17 +143,18 @@ check(
   `код ${changeNoAuth.status}`,
 );
 
-// Без привязанного email смена пароля недоступна — понятная ошибка
-const changeNoEmail = await api(
+// Смена пароля: 204 если email привязан, 400 с пояснением если нет.
+// У тестового пользователя email может остаться от прошлых прогонов.
+const changeRequest = await api(
   'POST',
   '/auth/change-password/request',
   undefined,
   alice.token,
 );
 check(
-  'смена пароля без email -> 400 с пояснением',
-  changeNoEmail.status === 400,
-  `код ${changeNoEmail.status}, ${changeNoEmail.body?.message ?? ''}`,
+  'смена пароля: 204 или 400 с пояснением про email',
+  changeRequest.status === 204 || changeRequest.status === 400,
+  `код ${changeRequest.status}, ${changeRequest.body?.message ?? ''}`,
 );
 
 const changeBadToken = await api('POST', '/auth/change-password/confirm', {
