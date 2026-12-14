@@ -143,6 +143,16 @@ check(
   `код ${changeNoAuth.status}`,
 );
 
+const changeBadToken = await api('POST', '/auth/change-password/confirm', {
+  token: 'never-issued-token',
+  password: 'new-secret-123',
+});
+check(
+  'change-password/confirm с чужим токеном -> 400',
+  changeBadToken.status === 400,
+  `код ${changeBadToken.status}`,
+);
+
 // Смена пароля: 204 если email привязан, 400 с пояснением если нет.
 // У тестового пользователя email может остаться от прошлых прогонов.
 const changeRequest = await api(
@@ -155,16 +165,6 @@ check(
   'смена пароля: 204 или 400 с пояснением про email',
   changeRequest.status === 204 || changeRequest.status === 400,
   `код ${changeRequest.status}, ${changeRequest.body?.message ?? ''}`,
-);
-
-const changeBadToken = await api('POST', '/auth/change-password/confirm', {
-  token: 'never-issued-token',
-  password: 'new-secret-123',
-});
-check(
-  'change-password/confirm с чужим токеном -> 400',
-  changeBadToken.status === 400,
-  `код ${changeBadToken.status}`,
 );
 
 // Удаление аккаунта: нужен пароль
