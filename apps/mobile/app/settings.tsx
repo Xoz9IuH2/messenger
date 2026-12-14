@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   View,
   Text,
@@ -45,6 +45,24 @@ export default function SettingsScreen() {
   const [emailSaving, setEmailSaving] = useState(false);
   const [emailBound, setEmailBound] = useState<string | null>(null);
   const [emailErr, setEmailErr] = useState<string | null>(null);
+
+  // При открытии настроек подтягиваем привязанный email с сервера:
+  // иначе он показывается как «не привязан» до тех пор, пока не введёшь заново.
+  useEffect(() => {
+    let alive = true;
+    void (async () => {
+      try {
+        const me = await apiRequest<{ email: string | null }>('/users/me');
+        if (alive) setEmailBound(me.email ?? null);
+      } catch {
+        // не критично: просто останется «не привязан»
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, []);
+
   const { logout } = useAuth();
 
   const handleEmail = async () => {
