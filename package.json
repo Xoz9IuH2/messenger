@@ -13,6 +13,8 @@
     "format": "prettier --write .",
     "dev:api": "pnpm --filter @messenger/api start:dev",
     "dev:web": "pnpm --filter @messenger/web dev",
+    "dev:hub": "pnpm --filter aurora-one dev",
+    "dev:apps": "pnpm --parallel --filter aurora-one --filter @messenger/web dev",
     "dev:desktop": "pnpm --filter @messenger/desktop dev",
     "build:desktop": "pnpm --filter @messenger/desktop build",
     "test:smoke": "pnpm --filter @messenger/web smoke"

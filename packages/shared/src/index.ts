@@ -120,6 +120,10 @@ export interface Message {
   attachment: Attachment | null;
   /** Переслано от кого-то — снимок источника или null. */
   forwardedFrom: MessageForwardPreview | null;
+  /** Доставлено получателю (ISO) или null. */
+  deliveredAt: string | null;
+  /** Прочитано получателем (ISO) или null. */
+  readAt: string | null;
 }
 
 // --- Комната / чат ---
@@ -186,6 +190,10 @@ export interface Room {
   lastMessage: RoomLastMessage | null;
   /** Сколько сообщений в чате я ещё не прочитал (без учёта своих). */
   unreadCount: number;
+  /** Закреплён ли чат текущим пользователем. */
+  pinned?: boolean;
+  /** Отключены ли уведомления. */
+  muted?: boolean;
 }
 
 /** Публичные данные пользователя — без пароля и без даты регистрации. */
@@ -218,6 +226,10 @@ export const WsEvents = {
   RoomUpdated: 'room:updated',
   /** Онлайн/офлайн участника чата. Payload — ChatPresencePayload. */
   Presence: 'presence:update',
+  /** Пользователь печатает в чате. Payload — TypingPayload. */
+  Typing: 'typing:update',
+  /** Статусы сообщений изменились. Payload — MessageStatusPayload. */
+  MessageStatus: 'message:status',
   /** Сервер шлёт клиенту, если он попытался сделать что-то недозволенное. */
   Error: 'chat:error',
 } as const;
@@ -304,6 +316,28 @@ export interface ChatPresencePayload {
   status: PresenceStatus;
   /** ISO-строка. */
   changedAt: string;
+}
+
+/** Индикатор набора текста. Шлётся только участникам комнаты. */
+export interface TypingPayload {
+  roomId: string;
+  userId: string;
+  username: string;
+  isTyping: boolean;
+}
+
+/** Обновление статусов сообщений (доставлено/прочитано). */
+export interface MessageStatusPayload {
+  roomId: string;
+  messageIds: string[];
+  deliveredAt?: string | null;
+  readAt?: string | null;
+}
+
+/** Настройки чата для текущего пользователя. */
+export interface RoomSettingsRequest {
+  pinned?: boolean;
+  muted?: boolean;
 }
 
 // --- Ошибки API ---

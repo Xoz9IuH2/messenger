@@ -1258,6 +1258,44 @@ if (ownerSocket.ok && guestSocket.ok) {
   guestSocket.socket.emit('room:join', doomedId);
   await sleep(300);
 }
+
+// --- Фаза 4b: вложения, поиск, реакции, пересылка, редактирование ---
+const upload = await api('POST', '/attachments', {
+  name: 'smoke.txt',
+  mime: 'text/plain',
+  data: Buffer.from('smoke attachment').toString('base64'),
+}, alice.token);
+check('POST /attachments -> 201/200', upload.status === 201 || upload.status === 200, `код ${upload.status}`);
+const attachmentId = upload.body?.id;
+check('attachment имеет id и url', typeof attachmentId === 'string' && typeof upload.body?.url === 'string');
+
+const attachMsgText = `file-${RUN}`;
+const attachPromise = waitForEvent(aliceSocket.socket, 'message:new', (p) => p?.text === attachMsgText);
+aliceSocket.socket.emit('message:send', { roomId: generalId, text: attachMsgText, attachmentId });
+const attachMsg = await attachPromise;
+check('сообщение с вложением дошло', attachMsg?.attachment?.id === attachmentId, `attachment=${attachMsg?.attachment?.id ?? 'нет'}`);
+
+const searchRes = await api('GET', `/messages/search?q=${encodeURIComponent(`file-${RUN}`)}`, undefined, alice.token);
+const searchList = Array.isArray(searchRes.body) ? searchRes.body : [];
+check('GET /messages/search находит сообщение', searchRes.status === 200 && searchList.some((m) => m.id === attachMsg?.id), `код ${searchRes.status}, найдено=${searchList.length}`);
+const searchNoAuth2 = await api('GET', `/messages/search?q=${encodeURIComponent(`file-${RUN}`)}`);
+check('поиск сообщений без токена -> 401', searchNoAuth2.status === 401, `код ${searchNoAuth2.status}`);
+
+const reactionRes = await api('POST', `/rooms/${generalId}/messages/${attachMsg?.id}/reactions`, { emoji: '👍' }, alice.token);
+check('POST reaction -> 200/201', reactionRes.status === 200 || reactionRes.status === 201, `код ${reactionRes.status}`);
+const reacted = reactionRes.body;
+check('реакция сохранена', Array.isArray(reacted?.reactions) && reacted.reactions.some((r) => r.emoji === '👍' && (r.count ?? (r.userIds?.length ?? 0)) >= 1), `reactions=${JSON.stringify(reacted?.reactions ?? [])}`);
+const reactionDel = await api('DELETE', `/rooms/${generalId}/messages/${attachMsg?.id}/reactions/${encodeURIComponent('👍')}`, undefined, alice.token);
+check('DELETE reaction -> 200', reactionDel.status === 200, `код ${reactionDel.status}`);
+
+const forwardRes = await api('POST', `/rooms/${generalId}/messages/${attachMsg?.id}/forward`, { toRoomId: directId }, alice.token);
+check('POST forward -> 201/200', forwardRes.status === 201 || forwardRes.status === 200, `код ${forwardRes.status}`);
+check('пересланное сообщение имеет forwardedFrom', forwardRes.body?.forwardedFrom?.id === attachMsg?.id, `forwardedFrom=${forwardRes.body?.forwardedFrom?.id ?? 'нет'}`);
+
+const editRes = await api('PATCH', `/rooms/${generalId}/messages/${attachMsg?.id}`, { text: `file-${RUN}-edited` }, alice.token);
+check('PATCH edit -> 200', editRes.status === 200, `код ${editRes.status}`);
+check('сообщение отредактировано', editRes.body?.text === `file-${RUN}-edited` && !!editRes.body?.editedAt, `text=${editRes.body?.text ?? 'нет'}`);
+
 // Подписываемся ДО удаления: событие уходит в момент DELETE,
 // и слушатель должен висеть заранее.
 const deletedForOwnerPromise =

@@ -4,6 +4,7 @@ import type {
   Message,
   MessagePage,
   MessageReaction,
+  MessageStatusPayload,
   Room,
   RoomDeletedPayload,
   WsError,
@@ -348,9 +349,18 @@ export function useChatMessages(roomId: string | null): UseChatMessages {
         applyMessages((prev) => prev.map((x) => (x.id === m.id ? m : x)));
       };
 
+      const handleStatus = (p: MessageStatusPayload) => {
+        if (!mounted || p.roomId !== roomId) return;
+        const ids = new Set(p.messageIds);
+        applyMessages((prev) =>
+          prev.map((x) => ids.has(x.id) ? { ...x, deliveredAt: p.deliveredAt ?? x.deliveredAt ?? null, readAt: p.readAt ?? x.readAt ?? null } : x),
+        );
+      };
+
       socket.on(WsEvents.MessageNew, handleNew);
       socket.on(WsEvents.Error, handleError);
       socket.on(WsEvents.MessageUpdated, handleUpdated);
+      socket.on(WsEvents.MessageStatus, handleStatus);
 
       flushPending();
 
@@ -359,6 +369,7 @@ export function useChatMessages(roomId: string | null): UseChatMessages {
         if (s && handleNew) s.off(WsEvents.MessageNew, handleNew);
         if (s && handleError) s.off(WsEvents.Error, handleError);
         if (s && handleUpdated) s.off(WsEvents.MessageUpdated, handleUpdated);
+        if (s) s.off(WsEvents.MessageStatus, handleStatus);
         detachSocket = null;
       };
 
@@ -436,6 +447,8 @@ export function useChatMessages(roomId: string | null): UseChatMessages {
         reactions: [],
         attachment: attachment ?? null,
         forwardedFrom: null,
+        deliveredAt: null,
+        readAt: null,
         pending: true,
       };
       pendingRef.current.set(tempId, {

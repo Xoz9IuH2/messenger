@@ -153,8 +153,13 @@ pnpm --filter @messenger/api smoke   # API должен быть запущен
 | `POST`   | `/rooms/:id/members`             | добавить в группу (только владелец)                   |
 | `DELETE` | `/rooms/:id/members/:userId`     | выход или кик владельцем                              |
 | `GET`    | `/rooms/:id/messages`            | история, `limit` и `before`                           |
+| `GET`    | `/messages/search?q=&limit=`     | поиск по сообщениям пользователя в его чатах          |
 | `PATCH`  | `/rooms/:id/messages/:messageId` | правка своего сообщения, ставит `editedAt`            |
 | `DELETE` | `/rooms/:id/messages/:messageId` | удаление автором или владельцем                       |
+| `POST`   | `/rooms/:id/messages/:messageId/reactions` | поставить реакцию (emoji)                  |
+| `DELETE` | `/rooms/:id/messages/:messageId/reactions/:emoji` | убрать свою реакцию                 |
+| `POST`   | `/rooms/:id/messages/:messageId/forward` | переслать сообщение в другой чат (`toRoomId`) |
+| `POST`   | `/attachments`                   | загрузить вложение (base64), вернуть `Attachment`     |
 | `POST`   | `/push-tokens`                   | привязать/перепривязать устройство                    |
 | `GET`    | `/push-tokens`                   | мои устройства без сырых токенов                      |
 | `DELETE` | `/push-tokens`                   | снять только свой токен                               |
@@ -174,6 +179,7 @@ pnpm --filter @messenger/api smoke   # API должен быть запущен
 | `room:deleted`    | сервер → комната | `RoomDeletedPayload`              |
 | `room:updated`    | сервер → клиент  | `RoomUpdatedPayload` (личная комната каждого затронутого) |
 | `presence:update` | сервер → комната | `ChatPresencePayload`             |
+| `typing:update`   | клиент ↔ сервер  | `TypingPayload` (`roomId`, `isTyping`) — релей в комнату |
 | `chat:error`      | сервер → клиент  | `WsError`                         |
 
 Вход в сокет-комнату проверяется по членству в БД. Сообщение сначала

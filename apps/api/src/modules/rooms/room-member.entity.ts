@@ -38,6 +38,14 @@ export class RoomMember {
   @Column({ type: 'timestamptz', nullable: true })
   lastReadAt!: Date | null;
 
+  /** Закреплён ли чат для этого участника. */
+  @Column({ type: 'timestamptz', nullable: true })
+  pinnedAt!: Date | null;
+
+  /** Отключены ли уведомления для этого чата. */
+  @Column({ type: 'boolean', default: false })
+  muted!: boolean;
+
   @ManyToOne(() => Room, { onDelete: 'CASCADE' })
   @JoinColumn({ name: 'roomId' })
   room!: Room;

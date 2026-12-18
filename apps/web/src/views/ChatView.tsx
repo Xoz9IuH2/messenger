@@ -1,5 +1,6 @@
 import { ChangeEvent, FormEvent, useEffect, useRef, useState } from 'react';
-import { Limits, RoomType, type Attachment } from '@messenger/shared';
+import { Limits, RoomType, WsEvents, type Attachment, type TypingPayload } from '@messenger/shared';
+import { getSocket } from '../lib/socket';
 import { useAuth } from '../lib/auth-context';
 import { useChats } from '../lib/chats-context';
 import { usePresence } from '../lib/presence-context';
@@ -56,6 +57,8 @@ export function ChatView() {
   const fileRef = useRef<HTMLInputElement | null>(null);
   const [atBottom, setAtBottom] = useState(true);
   const [unread, setUnread] = useState(0);
+  const [typingUsers, setTypingUsers] = useState<string[]>([]);
+  const lastTypingSentRef = useRef(0);
   const listRef = useRef<HTMLDivElement | null>(null);
   const firstIdRef = useRef<string | null>(null);
   const prevHeightRef = useRef(0);
@@ -94,7 +97,37 @@ export function ChatView() {
     setText('');
     setAttachment(null);
     setUploadError(null);
+    setTypingUsers([]);
   }, [activeRoom?.id]);
+
+  // Индикатор "печатает..." (WS).
+  useEffect(() => {
+    const socket = getSocket();
+    if (!socket || !activeRoom) return;
+    const onTyping = (p: TypingPayload) => {
+      if (p.roomId !== activeRoom.id || p.userId === user.id) return;
+      setTypingUsers((prev) => {
+        if (p.isTyping) return prev.includes(p.username) ? prev : [...prev, p.username];
+        return prev.filter((n) => n !== p.username);
+      });
+      if (p.isTyping) {
+        setTimeout(() => setTypingUsers((prev) => prev.filter((n) => n !== p.username)), 3500);
+      }
+    };
+    socket.on(WsEvents.Typing, onTyping);
+    return () => {
+      socket.off(WsEvents.Typing, onTyping);
+    };
+  }, [activeRoom?.id, user.id]);
+
+  function emitTyping(isTyping: boolean) {
+    const socket = getSocket();
+    if (!socket || !activeRoom) return;
+    const now = Date.now();
+    if (isTyping && now - lastTypingSentRef.current < 1500) return;
+    lastTypingSentRef.current = now;
+    socket.emit(WsEvents.Typing, { roomId: activeRoom.id, isTyping });
+  }
 
   const cancelContext = () => {
     setReplyTo(null);
@@ -144,6 +177,7 @@ export function ChatView() {
       setAttachment(null);
     }
     setText('');
+    emitTyping(false);
     scrollToBottom();
   }
 
@@ -222,13 +256,17 @@ export function ChatView() {
         <div className="chat-header-info">
           <h3>{label}</h3>
           <p className={isPrivate && peerOnline ? 'online' : undefined}>
-            {isPrivate
-              ? peerOnline
-                ? 'в сети'
-                : 'не в сети'
-              : isGroup
-                ? 'групповой чат'
-                : 'общий чат'}
+            {typingUsers.length > 0
+              ? typingUsers.length === 1
+                ? `${typingUsers[0]} печатает…`
+                : 'Несколько человек печатают…'
+              : isPrivate
+                ? peerOnline
+                  ? 'в сети'
+                  : 'не в сети'
+                : isGroup
+                  ? 'групповой чат'
+                  : 'общий чат'}
           </p>
         </div>
         {isGroup ? (
@@ -408,7 +446,8 @@ export function ChatView() {
         <div className="composer-field">
           <input
             value={text}
-            onChange={(e) => setText(e.target.value)}
+            onChange={(e) => { setText(e.target.value); emitTyping(e.target.value.trim().length > 0); }}
+            onBlur={() => emitTyping(false)}
             placeholder={editing ? 'Изменить сообщение...' : 'Сообщение...'}
             aria-label="Сообщение"
             maxLength={Limits.messageMax}
