@@ -22,7 +22,7 @@ const DEV_API_URL =
 // Прод-адрес по умолчанию. Можно переопределить переменной окружения
 // EXPO_PUBLIC_API_URL (например, при сборке под свой домен) — код менять не нужно.
 const PROD_API_URL =
-  process.env.EXPO_PUBLIC_API_URL ?? 'http://185.65.200.135:8080';
+  process.env.EXPO_PUBLIC_API_URL ?? 'https://messenger.01-service.ru';
 
 // В dev тоже можно указать свой адрес через EXPO_PUBLIC_API_URL, иначе берём хост Expo.
 const ENV_API_URL = process.env.EXPO_PUBLIC_API_URL;

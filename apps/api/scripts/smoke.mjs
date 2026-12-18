@@ -135,6 +135,113 @@ check(
   (await api('POST', '/auth/login', { username: 'ALICE', password: PASSWORD })).status === 201,
 );
 
+// --- Смена пароля и удаление аккаунта ---
+const changeNoAuth = await api('POST', '/auth/change-password/request');
+check(
+  'change-password/request без JWT -> 401',
+  changeNoAuth.status === 401,
+  `код ${changeNoAuth.status}`,
+);
+
+const changeBadToken = await api('POST', '/auth/change-password/confirm', {
+  token: 'never-issued-token',
+  password: 'new-secret-123',
+});
+check(
+  'change-password/confirm с чужим токеном -> 400',
+  changeBadToken.status === 400,
+  `код ${changeBadToken.status}`,
+);
+
+// Смена пароля: 204 если email привязан, 400 с пояснением если нет.
+// У тестового пользователя email может остаться от прошлых прогонов.
+const changeRequest = await api(
+  'POST',
+  '/auth/change-password/request',
+  undefined,
+  alice.token,
+);
+check(
+  'смена пароля: 204 или 400 с пояснением про email',
+  changeRequest.status === 204 || changeRequest.status === 400,
+  `код ${changeRequest.status}, ${changeRequest.body?.message ?? ''}`,
+);
+
+// Удаление аккаунта: нужен пароль
+const deleteNoPassword = await api('DELETE', '/users/me', {}, alice.token);
+check(
+  'DELETE /users/me без пароля -> 400',
+  deleteNoPassword.status === 400,
+  `код ${deleteNoPassword.status}`,
+);
+
+const deleteWrongPassword = await api(
+  'DELETE',
+  '/users/me',
+  { password: 'wrong-password' },
+  alice.token,
+);
+check(
+  'DELETE /users/me с неверным паролем -> 400',
+  deleteWrongPassword.status === 400,
+  `код ${deleteWrongPassword.status}`,
+);
+
+const deleteNoAuth = await api('DELETE', '/users/me', { password: 'x' });
+check(
+  'DELETE /users/me без JWT -> 401',
+  deleteNoAuth.status === 401,
+  `код ${deleteNoAuth.status}`,
+);
+
+// Реальное удаление на отдельном пользователе
+const victim = `victim${RUN}`;
+await api('POST', '/auth/register', { username: victim, password: 'secret123' });
+const victimLogin = await api('POST', '/auth/login', {
+  username: victim,
+  password: 'secret123',
+});
+const victimToken = victimLogin.body?.accessToken;
+const victimDelete = await api(
+  'DELETE',
+  '/users/me',
+  { password: 'secret123' },
+  victimToken,
+);
+check(
+  'DELETE /users/me с верным паролем -> 204',
+  victimDelete.status === 204,
+  `код ${victimDelete.status}`,
+);
+
+const victimLoginAfter = await api('POST', '/auth/login', {
+  username: victim,
+  password: 'secret123',
+});
+check(
+  'после удаления аккаунта вход невозможен',
+  victimLoginAfter.status === 401,
+  `код ${victimLoginAfter.status}`,
+);
+
+// --- Профиль: GET /users/me (нужен мобилке перед импортом контактов) ---
+const meBefore = await api('GET', '/users/me', undefined, alice.token);
+check(
+  'GET /users/me отдаёт свой профиль',
+  meBefore.status === 200 && meBefore.body?.username === alice.user.username,
+  `код ${meBefore.status}, username ${meBefore.body?.username}`,
+);
+// phoneHash может быть задан прошлыми прогонами — проверяем форму ответа,
+// а не конкретное значение.
+check(
+  'GET /users/me содержит поле phoneHash',
+  meBefore.status === 200 && 'phoneHash' in (meBefore.body ?? {}),
+  `поля: ${Object.keys(meBefore.body ?? {}).join(',')}`,
+);
+
+const meNoAuth = await api('GET', '/users/me');
+check('GET /users/me без JWT -> 401', meNoAuth.status === 401, `код ${meNoAuth.status}`);
+
 // --- Push-токены: привязка устройства и перепривязка при смене аккаунта ---
 // Токен уникален на прогон: в базе могли остаться строки от прошлых запусков.
 const deviceToken = `smoke-device-${RUN}-${Date.now()}`;
@@ -212,9 +319,9 @@ const registerNoEmail = await api('POST', '/auth/register', {
   password: PASSWORD,
 });
 check(
-  'регистрация без email -> 400 (почта обязательна)',
-  registerNoEmail.status === 400,
-  `код ${registerNoEmail.status}`,
+  'регистрация без email проходит (email необязателен)',
+  registerNoEmail.status === 201 || registerNoEmail.status === 200,
+  `код ${registerNoEmail.status}, ${registerNoEmail.body?.message ?? ''}`,
 );
 
 const mailRegister = await api('POST', '/auth/register', {

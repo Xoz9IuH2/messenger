@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   View,
   Text,
@@ -12,6 +12,7 @@ import { router } from 'expo-router';
 import { Limits } from '@messenger/shared';
 import { SettingToggle } from '../components/SettingToggle';
 import { SettingLink } from '../components/SettingLink';
+import { useAppUpdates, type UpdateStatus } from '../hooks/useAppUpdates';
 import { ConfirmModal } from '../components/ConfirmModal';
 import { AuthInput } from '../components/AuthInput';
 import { PrimaryButton } from '../components/PrimaryButton';
@@ -32,6 +33,7 @@ const THEME_OPTIONS: {
 ];
 
 export default function SettingsScreen() {
+  const updates = useAppUpdates();
   const { colors, mode, setMode } = useTheme();
   const styles = useStyles(stylesFor);
   const [push, setPush] = useState(true);
@@ -43,6 +45,24 @@ export default function SettingsScreen() {
   const [emailSaving, setEmailSaving] = useState(false);
   const [emailBound, setEmailBound] = useState<string | null>(null);
   const [emailErr, setEmailErr] = useState<string | null>(null);
+
+  // При открытии настроек подтягиваем привязанный email с сервера:
+  // иначе он показывается как «не привязан» до тех пор, пока не введёшь заново.
+  useEffect(() => {
+    let alive = true;
+    void (async () => {
+      try {
+        const me = await apiRequest<{ email: string | null }>('/users/me');
+        if (alive) setEmailBound(me.email ?? null);
+      } catch {
+        // не критично: просто останется «не привязан»
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, []);
+
   const { logout } = useAuth();
 
   const handleEmail = async () => {
@@ -84,6 +104,18 @@ export default function SettingsScreen() {
       setLoggingOut(false);
     }
   };
+
+  const handleUpdatePress = useCallback(async () => {
+    if (updates.status.kind === 'ready') {
+      await updates.reload();
+      return;
+    }
+    if (updates.status.kind === 'available') {
+      await updates.download();
+      return;
+    }
+    await updates.check();
+  }, [updates]);
 
   return (
     <SafeAreaView style={styles.safe} edges={['top']}>
@@ -233,6 +265,27 @@ export default function SettingsScreen() {
           />
         </View>
 
+
+        <Text style={styles.sectionTitle}>О приложении</Text>
+        <View style={styles.group}>
+          <View style={styles.updateRow}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.updateTitle}>
+                Версия {updates.currentVersion ?? '—'}
+              </Text>
+              <Text style={styles.updateHint}>{updateStatusText(updates.status)}</Text>
+            </View>
+            <Pressable
+              style={styles.updateButton}
+              onPress={() => void handleUpdatePress()}
+              disabled={isUpdateBusy(updates.status)}
+            >
+              <Text style={styles.updateButtonText}>
+                {updateButtonLabel(updates.status)}
+              </Text>
+            </Pressable>
+          </View>
+        </View>
         <Pressable style={styles.logout} onPress={() => setShowLogout(true)}>
           <Ionicons name="log-out-outline" size={20} color={colors.danger} />
           <Text style={styles.logoutText}>Выйти из аккаунта</Text>
@@ -253,6 +306,44 @@ export default function SettingsScreen() {
       />
     </SafeAreaView>
   );
+}
+
+function updateStatusText(status: UpdateStatus): string {
+  switch (status.kind) {
+    case 'checking':
+      return 'Проверяем обновления…';
+    case 'available':
+      return status.description ?? 'Доступна новая версия';
+    case 'downloading':
+      return 'Скачиваем…';
+    case 'ready':
+      return 'Обновление готово — перезапустите приложение';
+    case 'up-to-date':
+      return 'У вас последняя версия';
+    case 'error':
+      return status.message;
+    default:
+      return 'Проверьте наличие обновлений';
+  }
+}
+
+function updateButtonLabel(status: UpdateStatus): string {
+  switch (status.kind) {
+    case 'checking':
+      return 'Проверка';
+    case 'available':
+      return 'Скачать';
+    case 'downloading':
+      return 'Загрузка';
+    case 'ready':
+      return 'Перезапустить';
+    default:
+      return 'Проверить';
+  }
+}
+
+function isUpdateBusy(status: UpdateStatus): boolean {
+  return status.kind === 'checking' || status.kind === 'downloading';
 }
 
 const stylesFor = (colors: ThemeColors) => StyleSheet.create({
@@ -285,6 +376,22 @@ const stylesFor = (colors: ThemeColors) => StyleSheet.create({
   emailTitle: { fontSize: 15, fontWeight: '600', color: colors.textPrimary },
   emailHint: { fontSize: 12, color: colors.textMuted },
   emailError: { color: colors.danger, fontSize: 13 },
+  updateRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+  },
+  updateTitle: { fontSize: 15, fontWeight: '600', color: colors.textPrimary },
+  updateHint: { fontSize: 12, color: colors.textMuted, marginTop: 2 },
+  updateButton: {
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 12,
+    backgroundColor: colors.primary,
+  },
+  updateButtonText: { color: '#fff', fontSize: 13, fontWeight: '600' },
   logout: {
     flexDirection: 'row',
     alignItems: 'center',

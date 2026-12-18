@@ -19,7 +19,13 @@
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "googleServicesFile": "./google-services.json",
+      "permissions": [
+        "android.permission.READ_CONTACTS",
+        "android.permission.WRITE_CONTACTS",
+        "android.permission.CAMERA"
+      ]
     },
     "web": {
       "bundler": "metro",
@@ -63,8 +69,16 @@
     "extra": {
       "router": {},
       "eas": {
-        "projectId": "ce365290-c969-469c-8170-bae4085fc9f3"
+        "projectId": "5b2c9c8a-3add-44e9-a123-ac46a466d3f1"
       }
+    },
+    "owner": "xoz9iuh",
+    "runtimeVersion": "1.0.0",
+    "updates": {
+      "url": "https://u.expo.dev/5b2c9c8a-3add-44e9-a123-ac46a466d3f1",
+      "fallbackToCacheTimeout": 0,
+      "checkAutomatically": "ON_LOAD",
+      "channel": "preview"
     }
   }
 }
