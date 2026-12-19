@@ -34,6 +34,14 @@ const BOTTOM_THRESHOLD = 40;
 /** Порог у верха, после которого догружаем историю. */
 const TOP_THRESHOLD = 40;
 
+/** Строка результата поиска сообщений по чату (ответ /messages/search). */
+interface SearchResult {
+  id: string;
+  roomId: string;
+  authorUsername: string;
+  text: string;
+}
+
 export default function ChatScreen() {
   const colors = useThemeColors();
   const styles = useStyles(stylesFor);
@@ -71,7 +79,7 @@ export default function ChatScreen() {
   const [groupOpen, setGroupOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
-  const [searchResults, setSearchResults] = useState<any[]>([]);
+  const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
   const prevCountRef = useRef(0);
   const firstIdRef = useRef<string | null>(null);
 
@@ -231,9 +239,9 @@ export default function ChatScreen() {
     const q = searchQuery.trim();
     if (q.length < 2) { setSearchResults([]); return; }
     try {
-      const res = await apiRequest<any[]>(`/messages/search?q=${encodeURIComponent(q)}&limit=20`);
+      const res = await apiRequest<SearchResult[]>(`/messages/search?q=${encodeURIComponent(q)}&limit=20`);
       // показываем только сообщения этого чата
-      setSearchResults((res ?? []).filter((m: any) => m.roomId === String(id)));
+      setSearchResults((res ?? []).filter((m) => m.roomId === String(id)));
     } catch {
       setSearchResults([]);
     }
@@ -318,7 +326,7 @@ export default function ChatScreen() {
             </View>
             {searchResults.length > 0 ? (
               <View style={{ maxHeight: 160 }}>
-                {searchResults.slice(0, 5).map((m: any) => (
+                {searchResults.slice(0, 5).map((m) => (
                   <Text key={m.id} numberOfLines={1} style={{ fontSize: 12, color: colors.textMuted, paddingVertical: 4 }}>
                     @{m.authorUsername}: {m.text}
                   </Text>

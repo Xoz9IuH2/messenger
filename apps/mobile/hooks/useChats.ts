@@ -316,6 +316,8 @@ interface PendingEntry {
   text: string;
   /** id сообщения-родителя, если это ответ. */
   replyToId?: string;
+  /** Вложение, приложенное к сообщению (id), если есть. */
+  attachmentId?: string;
   /** Уже ушло в сокет — не повторяем при реконнекте, чтобы не задвоить. */
   emitted: boolean;
 }
@@ -370,7 +372,7 @@ export function useChatMessages(chatId: string): ChatMessagesState {
         roomId: chatId,
         text: entry.text,
         replyToId: entry.replyToId,
-        attachmentId: (entry as any).attachmentId,
+        attachmentId: entry.attachmentId,
       };
       socket.emit(WsEvents.MessageSend, payload);
       entry.emitted = true;
@@ -425,6 +427,7 @@ export function useChatMessages(chatId: string): ChatMessagesState {
       pendingRef.current.set(id, {
         text: msg.text,
         replyToId: msg.replyTo?.id,
+        attachmentId: msg.attachment?.id,
         emitted: false,
       });
       applyMessages((prev) =>
