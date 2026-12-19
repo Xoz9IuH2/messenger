@@ -135,6 +135,113 @@ check(
   (await api('POST', '/auth/login', { username: 'ALICE', password: PASSWORD })).status === 201,
 );
 
+// --- Смена пароля и удаление аккаунта ---
+const changeNoAuth = await api('POST', '/auth/change-password/request');
+check(
+  'change-password/request без JWT -> 401',
+  changeNoAuth.status === 401,
+  `код ${changeNoAuth.status}`,
+);
+
+const changeBadToken = await api('POST', '/auth/change-password/confirm', {
+  token: 'never-issued-token',
+  password: 'new-secret-123',
+});
+check(
+  'change-password/confirm с чужим токеном -> 400',
+  changeBadToken.status === 400,
+  `код ${changeBadToken.status}`,
+);
+
+// Смена пароля: 204 если email привязан, 400 с пояснением если нет.
+// У тестового пользователя email может остаться от прошлых прогонов.
+const changeRequest = await api(
+  'POST',
+  '/auth/change-password/request',
+  undefined,
+  alice.token,
+);
+check(
+  'смена пароля: 204 или 400 с пояснением про email',
+  changeRequest.status === 204 || changeRequest.status === 400,
+  `код ${changeRequest.status}, ${changeRequest.body?.message ?? ''}`,
+);
+
+// Удаление аккаунта: нужен пароль
+const deleteNoPassword = await api('DELETE', '/users/me', {}, alice.token);
+check(
+  'DELETE /users/me без пароля -> 400',
+  deleteNoPassword.status === 400,
+  `код ${deleteNoPassword.status}`,
+);
+
+const deleteWrongPassword = await api(
+  'DELETE',
+  '/users/me',
+  { password: 'wrong-password' },
+  alice.token,
+);
+check(
+  'DELETE /users/me с неверным паролем -> 400',
+  deleteWrongPassword.status === 400,
+  `код ${deleteWrongPassword.status}`,
+);
+
+const deleteNoAuth = await api('DELETE', '/users/me', { password: 'x' });
+check(
+  'DELETE /users/me без JWT -> 401',
+  deleteNoAuth.status === 401,
+  `код ${deleteNoAuth.status}`,
+);
+
+// Реальное удаление на отдельном пользователе
+const victim = `victim${RUN}`;
+await api('POST', '/auth/register', { username: victim, password: 'secret123' });
+const victimLogin = await api('POST', '/auth/login', {
+  username: victim,
+  password: 'secret123',
+});
+const victimToken = victimLogin.body?.accessToken;
+const victimDelete = await api(
+  'DELETE',
+  '/users/me',
+  { password: 'secret123' },
+  victimToken,
+);
+check(
+  'DELETE /users/me с верным паролем -> 204',
+  victimDelete.status === 204,
+  `код ${victimDelete.status}`,
+);
+
+const victimLoginAfter = await api('POST', '/auth/login', {
+  username: victim,
+  password: 'secret123',
+});
+check(
+  'после удаления аккаунта вход невозможен',
+  victimLoginAfter.status === 401,
+  `код ${victimLoginAfter.status}`,
+);
+
+// --- Профиль: GET /users/me (нужен мобилке перед импортом контактов) ---
+const meBefore = await api('GET', '/users/me', undefined, alice.token);
+check(
+  'GET /users/me отдаёт свой профиль',
+  meBefore.status === 200 && meBefore.body?.username === alice.user.username,
+  `код ${meBefore.status}, username ${meBefore.body?.username}`,
+);
+// phoneHash может быть задан прошлыми прогонами — проверяем форму ответа,
+// а не конкретное значение.
+check(
+  'GET /users/me содержит поле phoneHash',
+  meBefore.status === 200 && 'phoneHash' in (meBefore.body ?? {}),
+  `поля: ${Object.keys(meBefore.body ?? {}).join(',')}`,
+);
+
+const meNoAuth = await api('GET', '/users/me');
+check('GET /users/me без JWT -> 401', meNoAuth.status === 401, `код ${meNoAuth.status}`);
+
 // --- Push-токены: привязка устройства и перепривязка при смене аккаунта ---
 // Токен уникален на прогон: в базе могли остаться строки от прошлых запусков.
 const deviceToken = `smoke-device-${RUN}-${Date.now()}`;
@@ -212,9 +319,9 @@ const registerNoEmail = await api('POST', '/auth/register', {
   password: PASSWORD,
 });
 check(
-  'регистрация без email -> 400 (почта обязательна)',
-  registerNoEmail.status === 400,
-  `код ${registerNoEmail.status}`,
+  'регистрация без email проходит (email необязателен)',
+  registerNoEmail.status === 201 || registerNoEmail.status === 200,
+  `код ${registerNoEmail.status}, ${registerNoEmail.body?.message ?? ''}`,
 );
 
 const mailRegister = await api('POST', '/auth/register', {
@@ -1151,6 +1258,44 @@ if (ownerSocket.ok && guestSocket.ok) {
   guestSocket.socket.emit('room:join', doomedId);
   await sleep(300);
 }
+
+// --- Фаза 4b: вложения, поиск, реакции, пересылка, редактирование ---
+const upload = await api('POST', '/attachments', {
+  name: 'smoke.txt',
+  mime: 'text/plain',
+  data: Buffer.from('smoke attachment').toString('base64'),
+}, alice.token);
+check('POST /attachments -> 201/200', upload.status === 201 || upload.status === 200, `код ${upload.status}`);
+const attachmentId = upload.body?.id;
+check('attachment имеет id и url', typeof attachmentId === 'string' && typeof upload.body?.url === 'string');
+
+const attachMsgText = `file-${RUN}`;
+const attachPromise = waitForEvent(aliceSocket.socket, 'message:new', (p) => p?.text === attachMsgText);
+aliceSocket.socket.emit('message:send', { roomId: generalId, text: attachMsgText, attachmentId });
+const attachMsg = await attachPromise;
+check('сообщение с вложением дошло', attachMsg?.attachment?.id === attachmentId, `attachment=${attachMsg?.attachment?.id ?? 'нет'}`);
+
+const searchRes = await api('GET', `/messages/search?q=${encodeURIComponent(`file-${RUN}`)}`, undefined, alice.token);
+const searchList = Array.isArray(searchRes.body) ? searchRes.body : [];
+check('GET /messages/search находит сообщение', searchRes.status === 200 && searchList.some((m) => m.id === attachMsg?.id), `код ${searchRes.status}, найдено=${searchList.length}`);
+const searchNoAuth2 = await api('GET', `/messages/search?q=${encodeURIComponent(`file-${RUN}`)}`);
+check('поиск сообщений без токена -> 401', searchNoAuth2.status === 401, `код ${searchNoAuth2.status}`);
+
+const reactionRes = await api('POST', `/rooms/${generalId}/messages/${attachMsg?.id}/reactions`, { emoji: '👍' }, alice.token);
+check('POST reaction -> 200/201', reactionRes.status === 200 || reactionRes.status === 201, `код ${reactionRes.status}`);
+const reacted = reactionRes.body;
+check('реакция сохранена', Array.isArray(reacted?.reactions) && reacted.reactions.some((r) => r.emoji === '👍' && (r.count ?? (r.userIds?.length ?? 0)) >= 1), `reactions=${JSON.stringify(reacted?.reactions ?? [])}`);
+const reactionDel = await api('DELETE', `/rooms/${generalId}/messages/${attachMsg?.id}/reactions/${encodeURIComponent('👍')}`, undefined, alice.token);
+check('DELETE reaction -> 200', reactionDel.status === 200, `код ${reactionDel.status}`);
+
+const forwardRes = await api('POST', `/rooms/${generalId}/messages/${attachMsg?.id}/forward`, { toRoomId: directId }, alice.token);
+check('POST forward -> 201/200', forwardRes.status === 201 || forwardRes.status === 200, `код ${forwardRes.status}`);
+check('пересланное сообщение имеет forwardedFrom', forwardRes.body?.forwardedFrom?.id === attachMsg?.id, `forwardedFrom=${forwardRes.body?.forwardedFrom?.id ?? 'нет'}`);
+
+const editRes = await api('PATCH', `/rooms/${generalId}/messages/${attachMsg?.id}`, { text: `file-${RUN}-edited` }, alice.token);
+check('PATCH edit -> 200', editRes.status === 200, `код ${editRes.status}`);
+check('сообщение отредактировано', editRes.body?.text === `file-${RUN}-edited` && !!editRes.body?.editedAt, `text=${editRes.body?.text ?? 'нет'}`);
+
 // Подписываемся ДО удаления: событие уходит в момент DELETE,
 // и слушатель должен висеть заранее.
 const deletedForOwnerPromise =

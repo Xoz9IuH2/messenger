@@ -28,6 +28,13 @@ export class PasswordResetToken {
   @Column({ type: 'char', length: 64 })
   tokenHash!: string;
 
+  /**
+   * Назначение токена: 'reset' (забыл пароль) или 'change' (меняю из настроек).
+   * Не даёт использовать токен одного вида вместо другого.
+   */
+  @Column({ type: 'varchar', length: 16, default: 'reset' })
+  kind!: 'reset' | 'change';
+
   @Column({ type: 'timestamptz' })
   expiresAt!: Date;
 

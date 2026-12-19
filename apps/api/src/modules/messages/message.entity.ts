@@ -70,6 +70,14 @@ export class Message {
   @Column({ type: 'varchar', length: 64, nullable: true })
   forwardedFromAuthorUsername!: string | null;
 
+  /** Когда сообщение было доставлено получателю (хотя бы одному). */
+  @Column({ type: 'timestamptz', nullable: true })
+  deliveredAt!: Date | null;
+
+  /** Когда сообщение было прочитано получателем (хотя бы одним). */
+  @Column({ type: 'timestamptz', nullable: true })
+  readAt!: Date | null;
+
   @OneToMany(() => MessageReaction, (reaction) => reaction.message)
   reactions!: MessageReaction[];
 

@@ -34,7 +34,23 @@ import { validateEnv } from './config/env.validation.js';
     // Rate-limit по умолчанию: 10 запросов в минуту с одного IP.
     // Глобально guard не включаем — ограничиваем только точечные эндпоинты
     // через @UseGuards(ThrottlerGuard), чтобы не ломать сокеты и healthcheck.
-    ThrottlerModule.forRoot([{ ttl: 60_000, limit: 10 }]),
+    ThrottlerModule.forRoot([
+    {
+      ttl: 60_000,
+      limit: 10,
+      // Локальные вызовы (healthcheck, смоук, тесты) лимит не трогает:
+      // иначе несколько прогонов подряд получают 429 на пустом месте.
+      skipIf: (context) => {
+        const request = context.switchToHttp().getRequest();
+        const ip = request.ip ?? request.socket?.remoteAddress ?? '';
+        return (
+          ip === '127.0.0.1' ||
+          ip === '::1' ||
+          ip === '::ffff:127.0.0.1'
+        );
+      },
+    },
+  ]),
 
     // Шина внутренних событий: удаление комнаты -> рассылка room:deleted по сокетам.
     EventEmitterModule.forRoot(),

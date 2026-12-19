@@ -92,3 +92,11 @@ export class SyncContactsDto {
   @IsUUID(undefined, { each: true, message: 'userIds: каждый элемент — uuid' })
   userIds!: string[];
 }
+
+/** DELETE /users/me — удаление аккаунта подтверждается паролем. */
+export class DeleteAccountDto {
+  @Transform(trim)
+  @IsString({ message: 'password должен быть строкой' })
+  @MinLength(1, { message: 'Введите пароль' })
+  password!: string;
+}

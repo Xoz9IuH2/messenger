@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { apiRequest } from '../../lib/api';
 import {
   View,
   Text,
@@ -9,6 +10,7 @@ import {
   KeyboardAvoidingView,
   Platform,
   Alert,
+  TextInput,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
 } from 'react-native';
@@ -32,6 +34,14 @@ const BOTTOM_THRESHOLD = 40;
 /** Порог у верха, после которого догружаем историю. */
 const TOP_THRESHOLD = 40;
 
+/** Строка результата поиска сообщений по чату (ответ /messages/search). */
+interface SearchResult {
+  id: string;
+  roomId: string;
+  authorUsername: string;
+  text: string;
+}
+
 export default function ChatScreen() {
   const colors = useThemeColors();
   const styles = useStyles(stylesFor);
@@ -45,14 +55,18 @@ export default function ChatScreen() {
     hasMore,
     error,
     deleted,
+    typingUsers,
     sendMessage,
     retryMessage,
     loadOlder,
     editMessage,
     deleteMessage,
+    toggleReaction,
+    forwardMessage,
+    emitTyping,
     reload,
   } = useChatMessages(String(id));
-  const { markRead, reload: reloadChats } = useChats();
+  const { markRead, reload: reloadChats, rooms } = useChats();
 
   const listRef = useRef<FlatList<ChatMessage>>(null);
   const atBottomRef = useRef(true);
@@ -63,6 +77,9 @@ export default function ChatScreen() {
   const [editing, setEditing] = useState<ChatMessage | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [groupOpen, setGroupOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
   const prevCountRef = useRef(0);
   const firstIdRef = useRef<string | null>(null);
 
@@ -128,7 +145,7 @@ export default function ChatScreen() {
     requestAnimationFrame(() => scrollToBottom());
   };
 
-  /** Долгий тап по сообщению: ответить, а для своих — изменить/удалить. */
+  /** Долгий тап по сообщению: ответить, реакция, переслать, изменить/удалить. */
   const openActions = useCallback(
     (m: ChatMessage) => {
       if (m.pending || m.failed) return;
@@ -137,7 +154,32 @@ export default function ChatScreen() {
         onPress?: () => void;
         style?: 'default' | 'cancel' | 'destructive';
       };
-      const buttons: Btn[] = [{ text: 'Ответить', onPress: () => startReply(m) }];
+      const otherRooms = rooms.filter((r) => r.id !== String(id)).slice(0, 3);
+      const buttons: Btn[] = [
+        { text: 'Ответить', onPress: () => startReply(m) },
+        { text: '👍 Реакция', onPress: () => void toggleReaction(m.id, '👍') },
+        { text: '❤️ Реакция', onPress: () => void toggleReaction(m.id, '❤️') },
+        {
+          text: 'Переслать…',
+          onPress: () => {
+            if (otherRooms.length === 0) {
+              Alert.alert('Переслать', 'Нет других чатов для пересылки');
+              return;
+            }
+            Alert.alert(
+              'Переслать в…',
+              undefined,
+              [
+                ...otherRooms.map((r) => ({
+                  text: r.name ?? r.peer?.username ?? 'Чат',
+                  onPress: () => { void forwardMessage(m.id, r.id).catch((e) => Alert.alert('Ошибка', String(e))); },
+                })),
+                { text: 'Отмена', style: 'cancel' as const },
+              ],
+            );
+          },
+        },
+      ];
       if (m.outgoing) {
         buttons.push({ text: 'Изменить', onPress: () => startEdit(m) });
         buttons.push({
@@ -149,7 +191,7 @@ export default function ChatScreen() {
       buttons.push({ text: 'Отмена', style: 'cancel' });
       Alert.alert('Сообщение', undefined, buttons);
     },
-    [startEdit, startReply],
+    [startEdit, startReply, toggleReaction, forwardMessage, rooms, id],
   );
 
   const handleScroll = useCallback(
@@ -193,6 +235,18 @@ export default function ChatScreen() {
     ? isOnline(chat?.id, chat?.peer?.id)
     : false;
 
+  const runSearch = useCallback(async () => {
+    const q = searchQuery.trim();
+    if (q.length < 2) { setSearchResults([]); return; }
+    try {
+      const res = await apiRequest<SearchResult[]>(`/messages/search?q=${encodeURIComponent(q)}&limit=20`);
+      // показываем только сообщения этого чата
+      setSearchResults((res ?? []).filter((m) => m.roomId === String(id)));
+    } catch {
+      setSearchResults([]);
+    }
+  }, [searchQuery, id]);
+
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
       <KeyboardAvoidingView
@@ -218,16 +272,26 @@ export default function ChatScreen() {
               {roomTitle}
             </Text>
             <Text style={[styles.status, peerOnline && styles.statusOnline]}>
-              {isPrivateChat
-                ? peerOnline
-                  ? 'в сети'
-                  : 'не в сети'
-                : isGroupChat
-                  ? 'групповой чат'
-                  : 'общий чат'}
+              {typingUsers.length > 0
+                ? (typingUsers.length === 1 ? `${typingUsers[0]} печатает…` : 'Печатают…')
+                : isPrivateChat
+                  ? peerOnline
+                    ? 'в сети'
+                    : 'не в сети'
+                  : isGroupChat
+                    ? 'групповой чат'
+                    : 'общий чат'}
             </Text>
           </View>
 
+          <Pressable
+            onPress={() => { setSearchOpen((v) => !v); setSearchResults([]); setSearchQuery(''); }}
+            hitSlop={10}
+            style={styles.back}
+            accessibilityLabel="Поиск"
+          >
+            <Ionicons name="search-outline" size={22} color={colors.textPrimary} />
+          </Pressable>
           {isGroupChat ? (
             <Pressable
               onPress={() => setGroupOpen(true)}
@@ -243,6 +307,36 @@ export default function ChatScreen() {
             </Pressable>
           ) : null}
         </View>
+
+        {searchOpen ? (
+          <View style={{ paddingHorizontal: 12, paddingVertical: 8, gap: 8, borderBottomWidth: 1, borderBottomColor: colors.borderColor, backgroundColor: colors.bgWhite }}>
+            <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+              <TextInput
+                value={searchQuery}
+                onChangeText={setSearchQuery}
+                placeholder="Поиск по сообщениям..."
+                placeholderTextColor={colors.textMuted}
+                style={{ flex: 1, backgroundColor: colors.primaryBg, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8, color: colors.textPrimary }}
+                onSubmitEditing={() => void runSearch()}
+                returnKeyType="search"
+              />
+              <Pressable onPress={() => void runSearch()} style={{ padding: 8 }}>
+                <Ionicons name="arrow-forward" size={20} color={colors.primary} />
+              </Pressable>
+            </View>
+            {searchResults.length > 0 ? (
+              <View style={{ maxHeight: 160 }}>
+                {searchResults.slice(0, 5).map((m) => (
+                  <Text key={m.id} numberOfLines={1} style={{ fontSize: 12, color: colors.textMuted, paddingVertical: 4 }}>
+                    @{m.authorUsername}: {m.text}
+                  </Text>
+                ))}
+              </View>
+            ) : searchQuery.trim().length >= 2 ? (
+              <Text style={{ fontSize: 12, color: colors.textMuted }}>Нажмите поиск для результатов</Text>
+            ) : null}
+          </View>
+        ) : null}
 
         {error && !chat ? (
           <View style={styles.center}>
@@ -276,6 +370,11 @@ export default function ChatScreen() {
                   edited={item.edited}
                   pending={item.pending}
                   failed={item.failed}
+                  deliveredAt={item.deliveredAt}
+                  readAt={item.readAt}
+                  attachmentName={item.attachment?.name ?? null}
+                  reactions={(item.reactions ?? []).map((r) => ({ emoji: r.emoji, count: r.userIds.length, mine: false }))}
+                  forwardedFrom={item.forwardedFrom?.authorUsername ?? null}
                   onRetry={() => retryMessage(item.id)}
                   onLongPress={() => openActions(item)}
                 />
@@ -329,6 +428,7 @@ export default function ChatScreen() {
 
         <MessageInput
           onSend={handleSend}
+          onTyping={emitTyping}
           contextTitle={
             editing
               ? 'Изменение сообщения'

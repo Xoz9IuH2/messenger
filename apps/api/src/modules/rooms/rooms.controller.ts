@@ -11,6 +11,7 @@ import {
   Post,
   UseGuards,
 } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import type { AuthUser, Room, RoomMember } from '@messenger/shared';
 import { CurrentUser } from '../../common/auth/current-user.decorator.js';
 import { JwtAuthGuard } from '../../common/auth/jwt-auth.guard.js';
@@ -22,10 +23,21 @@ import {
 } from './rooms.dto.js';
 import { RoomsService } from './rooms.service.js';
 
+export const ROOM_READ_EVENT = 'room.read';
+export interface RoomReadEvent {
+  roomId: string;
+  userId: string;
+  messageIds: string[];
+  readAt: string;
+}
+
 @Controller('rooms')
 @UseGuards(JwtAuthGuard)
 export class RoomsController {
-  constructor(private readonly roomsService: RoomsService) {}
+  constructor(
+    private readonly roomsService: RoomsService,
+    private readonly events: EventEmitter2,
+  ) {}
 
   /** Все чаты, в которых я состою: общая комната + мои лички. */
   @Get()
@@ -67,7 +79,25 @@ export class RoomsController {
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentUser() user: AuthUser,
   ): Promise<void> {
-    await this.roomsService.markRead(id, user.id);
+    const messageIds = await this.roomsService.markRead(id, user.id);
+    if (messageIds.length > 0) {
+      this.events.emit(ROOM_READ_EVENT, {
+        roomId: id,
+        userId: user.id,
+        messageIds,
+        readAt: new Date().toISOString(),
+      } satisfies RoomReadEvent);
+    }
+  }
+
+  /** Настройки чата для меня: закрепить/открепить, mute/unmute. */
+  @Patch(':id/settings')
+  async updateSettings(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: { pinned?: boolean; muted?: boolean },
+    @CurrentUser() user: AuthUser,
+  ): Promise<Room> {
+    return this.roomsService.updateSettings(id, user.id, body);
   }
 
   @Get(':id/members')

@@ -32,6 +32,8 @@ interface Props {
   draftKey?: string | null;
   /** Текст, который подставляем при смене draftKey. */
   draftText?: string;
+  /** Сигнал набора текста для typing indicator. */
+  onTyping?: (isTyping: boolean) => void;
 }
 
 export function MessageInput({
@@ -41,6 +43,7 @@ export function MessageInput({
   onCancelContext,
   draftKey,
   draftText,
+  onTyping,
 }: Props) {
   const colors = useThemeColors();
   const styles = useStyles(stylesFor);
@@ -64,6 +67,7 @@ export function MessageInput({
     if (!trimmed) return;
     onSend(trimmed);
     setText('');
+    onTyping?.(false);
   };
 
   return (
@@ -96,7 +100,7 @@ export function MessageInput({
         <View style={styles.inputWrap}>
           <TextInput
             value={text}
-            onChangeText={setText}
+            onChangeText={(v) => { setText(v); onTyping?.(v.trim().length > 0); }}
             placeholder="Сообщение"
             placeholderTextColor={colors.textMuted}
             style={styles.input}

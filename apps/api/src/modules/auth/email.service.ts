@@ -145,6 +145,54 @@ export class EmailService implements OnModuleInit {
     });
   }
 
+  /**
+   * Письмо для смены пароля из настроек.
+   *
+   * Отличается от сброса только формулировкой: пользователь не потерял пароль,
+   * а сам попросил сменить. Ссылка ведёт на ту же страницу с токеном.
+   */
+  async sendPasswordChange(
+    to: string,
+    username: string,
+    token: string,
+    ttlMinutes: number,
+  ): Promise<MailSendResult> {
+    if (!this.transport) {
+      return { sent: false, skipped: true, reason: 'not-configured' };
+    }
+
+    const link = this.appUrl
+      ? `${this.appUrl.replace(/\/+$/, '')}/reset-password?token=${encodeURIComponent(token)}`
+      : null;
+    const lines = [
+      `Здравствуйте, ${username}!`,
+      '',
+      'Вы запросили смену пароля в мессенджере Aurora.',
+      link
+        ? `Подтвердите смену по ссылке (действует ${ttlMinutes} мин.): ${link}`
+        : `Введите этот код в приложении (действует ${ttlMinutes} мин.): ${token}`,
+      '',
+      'Если вы не запрашивали смену пароля, просто проигнорируйте письмо.',
+      'Пароль останется прежним.',
+    ];
+    const html = [
+      `<p>Здравствуйте, ${username}!</p>`,
+      '<p>Вы запросили смену пароля в мессенджере Aurora.</p>',
+      link
+        ? `<p><a href="${link}">Подтвердить смену</a> (действует ${ttlMinutes} мин.)</p>`
+        : `<p>Введите код (действует ${ttlMinutes} мин.): <b>${token}</b></p>`,
+      '<p>Если вы не запрашивали смену пароля, просто проигнорируйте письмо. Пароль останется прежним.</p>',
+    ].join('');
+
+    return this.send({
+      from: this.from,
+      to,
+      subject: 'Aurora: подтверждение смены пароля',
+      text: lines.join('\n'),
+      html,
+    });
+  }
+
   private async send(message: MailMessage): Promise<MailSendResult> {
     const transport = this.transport;
     if (!transport) {

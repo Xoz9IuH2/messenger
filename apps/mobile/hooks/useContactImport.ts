@@ -157,6 +157,9 @@ export function useContactImport(): ContactImportState {
   const [error, setError] = useState<string | null>(null);
   const [needsPhone, setNeedsPhone] = useState(false);
 
+  /** Ссылка на startImport: нужна внутри setMyPhone без циклической зависимости. */
+  const startImportRef = useRef<(() => Promise<void>) | null>(null);
+
   const userIdRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -240,6 +243,17 @@ export function useContactImport(): ContactImportState {
         return;
       }
 
+      // Без своего номера сервер не сможет сопоставить контакты:
+      // показываем форму ввода вместо непонятной ошибки.
+      const me = await apiRequest<{ id: string; username: string; phoneHash?: string | null }>(
+        '/users/me',
+      ).catch(() => null);
+      if (me && !me.phoneHash) {
+        setNeedsPhone(true);
+        setError(null);
+        return;
+      }
+
       const entries = await readPhoneBook();
 
       // Один хэш на номер; дубли телефонов схлопываем.
@@ -295,6 +309,11 @@ export function useContactImport(): ContactImportState {
     }
   }, [permission]);
 
+  // Держим актуальную ссылку, чтобы setMyPhone мог продолжить импорт.
+  useEffect(() => {
+    startImportRef.current = startImport;
+  }, [startImport]);
+
   const setMyPhone = useCallback(async (phone: string) => {
     setError(null);
     try {
@@ -303,6 +322,8 @@ export function useContactImport(): ContactImportState {
         body: { phone },
       });
       setNeedsPhone(false);
+      // Номер сохранён — сразу продолжаем импорт, без повторного нажатия.
+      await startImportRef.current?.();
     } catch (e: unknown) {
       setError(errorMessage(e, 'Не удалось сохранить номер'));
     }
