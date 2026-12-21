@@ -150,7 +150,7 @@ export class RoomsService implements OnApplicationBootstrap {
       this.peersByRoom(privateIds, userId),
       this.lastMessagesByRoom(roomIds, userId),
       this.unreadCountsByRoom(roomIds, userId),
-      this.members.find({ where: { userId, roomId: In(roomIds) } as any }),
+      this.members.find({ where: { userId, roomId: In(roomIds) } }),
     ]);
     const myByRoom = new Map(myMemberships.map((m) => [m.roomId, m]));
 

@@ -6,7 +6,6 @@ import {
   type AttachmentKind,
 } from '@messenger/shared';
 import { API_URL } from './config';
-import { getToken } from './auth-storage';
 import { ApiRequestError, UPLOAD_TIMEOUT_MS } from './api';
 
 /** Описание локального файла, выбранного пикером или записанного на устройстве. */

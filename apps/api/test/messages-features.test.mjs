@@ -203,10 +203,22 @@ function createService({
       return { id: roomId };
     },
   };
+  const hidden = {
+    createQueryBuilder() {
+      return {
+        insert() { return this; },
+        into() { return this; },
+        values() { return this; },
+        orIgnore() { return this; },
+        async execute() { return {}; },
+      };
+    },
+  };
   const service = new MessagesService(
     createMessagesRepo(messageStore, users, attachmentStore, members),
     createReactionsRepo(reactionStore),
     createAttachmentsRepo(attachmentStore),
+    hidden,
     rooms,
     events,
   );
@@ -261,6 +273,10 @@ test('create: снимок цитаты сохраняет автора и те�
     id: parent.id,
     authorUsername: 'bob',
     text: 'исходное',
+    attachmentKind: null,
+    attachmentMime: null,
+    attachmentName: null,
+    stickerId: null,
   });
   const stored = messageStore.find((m) => m.id === reply.id);
   assert.equal(stored.replyToAuthorUsername, 'bob');
