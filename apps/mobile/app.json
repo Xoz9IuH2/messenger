@@ -3,7 +3,7 @@
     "name": "Aurora",
     "slug": "aurora-messenger",
     "scheme": "messenger",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
@@ -91,7 +91,7 @@
       }
     },
     "owner": "xoz9iuh",
-    "runtimeVersion": "1.0.0",
+    "runtimeVersion": "1.1.0",
     "updates": {
       "url": "https://u.expo.dev/5b2c9c8a-3add-44e9-a123-ac46a466d3f1",
       "fallbackToCacheTimeout": 0,
