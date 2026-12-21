@@ -18,6 +18,7 @@ import {
   ContactsDto,
   DeleteAccountDto,
   SearchUsersQueryDto,
+  SetAvatarDto,
   SetEmailDto,
   SetPhoneDto,
 } from './users.dto.js';
@@ -75,6 +76,15 @@ export class UsersController {
     @CurrentUser() user: AuthUser,
   ): Promise<void> {
     await this.usersService.deleteAccountWithPassword(user.id, body.password);
+  }
+
+  /** PATCH /users/me/avatar — установить или убрать аватар. */
+  @Patch('me/avatar')
+  setMyAvatar(
+    @Body() body: SetAvatarDto,
+    @CurrentUser() user: AuthUser,
+  ): Promise<UserProfile> {
+    return this.usersService.setAvatar(user.id, body.avatarUrl ?? null);
   }
 
   /**

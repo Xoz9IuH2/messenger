@@ -1,5 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Limits, RoomType, type Room, type UserPreview } from '@messenger/shared';
+import {
+  Limits,
+  RoomType,
+  roomPreviewText,
+  type Room,
+  type UserPreview,
+} from '@messenger/shared';
 import { useAuth } from '../../lib/auth-context';
 import { useChats } from '../../lib/chats-context';
 import { apiRequest } from '../../lib/api';
@@ -237,7 +243,7 @@ export function MobileUsersView() {
                     </span>
                   </div>
                   <div className="mobile-row-preview">
-                    {room.lastMessage?.text ?? 'Нет сообщений'}
+                    {roomPreviewText(room)}
                   </div>
                 </div>
                 <button

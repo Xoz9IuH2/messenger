@@ -1,6 +1,12 @@
 import { API_URL } from './config';
 import { getToken } from './auth-storage';
 
+/** Полный URL вложения по относительному пути `/uploads/...` с сервера. */
+export function attachmentUrl(url: string): string {
+  if (/^https?:\/\//i.test(url)) return url;
+  return `${API_URL}${url}`;
+}
+
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
 /**
@@ -21,10 +27,15 @@ interface RequestOptions {
   method?: Method;
   body?: unknown;
   token?: string | null;
+  /** Свой таймаут в миллисекундах (для загрузки файлов). */
+  timeoutMs?: number;
 }
 
 /** Через сколько секунд считаем, что сервер не ответил. */
 const REQUEST_TIMEOUT_MS = 15_000;
+
+/** Увеличенный таймаут для загрузки файлов в base64: до 25 МБ идут дольше. */
+export const UPLOAD_TIMEOUT_MS = 120_000;
 
 type UnauthorizedHandler = () => void;
 let unauthorizedHandler: UnauthorizedHandler | null = null;
@@ -49,7 +60,7 @@ function notifyUnauthorized(): void {
 
 export async function apiRequest<T>(
   path: string,
-  { method = 'GET', body, token }: RequestOptions = {},
+  { method = 'GET', body, token, timeoutMs = REQUEST_TIMEOUT_MS }: RequestOptions = {},
 ): Promise<T> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -63,7 +74,7 @@ export async function apiRequest<T>(
 
   // Без таймаута запрос может висеть бесконечно и экран останется в «Загрузка…».
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
 
   let res: Response;
   try {

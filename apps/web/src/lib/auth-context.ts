@@ -5,6 +5,8 @@ export interface AuthContextValue {
   user: User;
   token: string;
   logout: () => void;
+  /** Локально обновить данные пользователя (например, после смены аватара). */
+  updateUser: (patch: Partial<User>) => void;
 }
 
 export const AuthContext = createContext<AuthContextValue | null>(null);

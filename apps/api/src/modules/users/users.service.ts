@@ -1,7 +1,7 @@
 import { BadRequestException, ConflictException, Injectable } from '@nestjs/common';
 import * as bcrypt from 'bcryptjs';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Limits, normalizePhone, type UserPreview } from '@messenger/shared';
+import { Limits, normalizePhone, type UserPreview, type UserProfile } from '@messenger/shared';
 import { In, QueryFailedError, Repository } from 'typeorm';
 import { hashPhone } from './phone-hash.js';
 import { User } from './user.entity.js';
@@ -71,6 +71,7 @@ export class UsersService {
     username: string;
     email: string | null;
     phoneHash: string | null;
+    avatarUrl: string | null;
   }> {
     const user = await this.userRepository.findOneBy({ id: userId });
     if (!user) {
@@ -81,7 +82,19 @@ export class UsersService {
       username: user.username,
       email: user.email ?? null,
       phoneHash: user.phoneHash ?? null,
+      avatarUrl: user.avatarUrl ?? null,
     };
+  }
+
+  /** Установить или сбросить аватар. URL уже проверен DTO. */
+  async setAvatar(userId: string, avatarUrl: string | null): Promise<UserProfile> {
+    const user = await this.userRepository.findOneBy({ id: userId });
+    if (!user) {
+      throw new BadRequestException('Пользователь не найден');
+    }
+    user.avatarUrl = avatarUrl ?? null;
+    await this.userRepository.save(user);
+    return this.getProfile(userId);
   }
 
   /**
@@ -194,14 +207,18 @@ export class UsersService {
     // Алиас u, а не user: user — зарезервированное слово Postgres.
     const found = await this.userRepository
       .createQueryBuilder('u')
-      .select(['u.id', 'u.username'])
+      .select(['u.id', 'u.username', 'u.avatarUrl'])
       .where('u."phoneHash" IN (:...hashes)', { hashes: uniqueHashes })
       .andWhere('u.id <> :requesterId', { requesterId })
       .orderBy('u."usernameLower"', 'ASC')
       .limit(Limits.contactsMaxHashes)
       .getMany();
 
-    return found.map((user) => ({ id: user.id, username: user.username }));
+    return found.map((user) => ({
+      id: user.id,
+      username: user.username,
+      avatarUrl: user.avatarUrl ?? null,
+    }));
   }
 
   /**
@@ -216,10 +233,15 @@ export class UsersService {
       .innerJoin(User, 'u', 'u.id = c."contactId"')
       .select('u.id', 'id')
       .addSelect('u.username', 'username')
+      .addSelect('u."avatarUrl"', 'avatarUrl')
       .where('c."ownerId" = :ownerId', { ownerId })
       .orderBy('u."usernameLower"', 'ASC')
-      .getRawMany<{ id: string; username: string }>();
-    return rows.map((row) => ({ id: row.id, username: row.username }));
+      .getRawMany<{ id: string; username: string; avatarUrl: string | null }>();
+    return rows.map((row) => ({
+      id: row.id,
+      username: row.username,
+      avatarUrl: row.avatarUrl ?? null,
+    }));
   }
 
   /**
@@ -268,7 +290,7 @@ export class UsersService {
     // и обращение user."column" в сырой строке не проходит.
     const found = await this.userRepository
       .createQueryBuilder('u')
-      .select(['u.id', 'u.username'])
+      .select(['u.id', 'u.username', 'u.avatarUrl'])
       .where('u."usernameLower" LIKE :needle ESCAPE \'\\\'', {
         needle: `%${escapeLike(needle)}%`,
       })
@@ -277,7 +299,11 @@ export class UsersService {
       .limit(Limits.searchMaxResults)
       .getMany();
 
-    return found.map((user) => ({ id: user.id, username: user.username }));
+    return found.map((user) => ({
+      id: user.id,
+      username: user.username,
+      avatarUrl: user.avatarUrl ?? null,
+    }));
   }
 }
 

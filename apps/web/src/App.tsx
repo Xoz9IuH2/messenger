@@ -19,6 +19,7 @@ interface AppProps {
   token: string | null;
   onAuthed: (token: string, user: User) => void;
   onLogout: () => void;
+  onUpdateUser: (patch: Partial<User>) => void;
 }
 
 function Shell() {
@@ -43,7 +44,7 @@ function SocketScope({
   return <>{children}</>;
 }
 
-export function App({ user, token, onAuthed, onLogout }: AppProps) {
+export function App({ user, token, onAuthed, onLogout, onUpdateUser }: AppProps) {
   const location = useLocation();
 
   // Протух токен (любой запрос вернул 401) — разлогиниваем, AuthContext
@@ -79,7 +80,9 @@ export function App({ user, token, onAuthed, onLogout }: AppProps) {
           <Route path="*" element={<Navigate to="/login" replace />} />
         </Routes>
       ) : (
-        <AuthContext.Provider value={{ user, token, logout: onLogout }}>
+        <AuthContext.Provider
+          value={{ user, token, logout: onLogout, updateUser: onUpdateUser }}
+        >
           <SocketScope token={token}>
             <LayoutProvider>
               <PresenceProvider>

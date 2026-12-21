@@ -5,6 +5,7 @@ import {
   ArrayMinSize,
   IsArray,
   IsEmail,
+  IsOptional,
   IsString,
   IsUUID,
   Matches,
@@ -91,6 +92,18 @@ export class SyncContactsDto {
   })
   @IsUUID(undefined, { each: true, message: 'userIds: каждый элемент — uuid' })
   userIds!: string[];
+}
+
+/** PATCH /users/me/avatar — относительный URL загруженного изображения или null. */
+export class SetAvatarDto {
+  /** null — убрать аватар и вернуться к инициалам. */
+  @IsOptional()
+  @IsString({ message: 'avatarUrl должен быть строкой или null' })
+  @MaxLength(255, { message: 'avatarUrl слишком длинный' })
+  @Matches(/^\/uploads\/[A-Za-z0-9._-]+$/, {
+    message: 'avatarUrl должен быть путём загруженного файла /uploads/...',
+  })
+  avatarUrl!: string | null;
 }
 
 /** DELETE /users/me — удаление аккаунта подтверждается паролем. */

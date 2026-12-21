@@ -5,7 +5,8 @@ import { io } from 'socket.io-client';
 
 const url = 'http://127.0.0.1:3107';
 const server = spawn(process.execPath, ['../api/dist/main.js'], {
-  env: { ...process.env, PORT: '3107', JWT_SECRET: 'smoke-secret' },
+  // Валидация окружения требует JWT_SECRET длиной от 16 символов.
+  env: { ...process.env, PORT: '3107', JWT_SECRET: 'smoke-secret-0123456789' },
   stdio: 'inherit',
 });
 const clients = [];

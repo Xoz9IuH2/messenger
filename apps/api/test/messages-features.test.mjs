@@ -10,7 +10,7 @@ import 'reflect-metadata';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ForbiddenException, NotFoundException, BadRequestException } from '@nestjs/common';
-import { Limits, ReactionEmoji } from '@messenger/shared';
+import { AttachmentKind, Limits, ReactionEmoji, STICKERS } from '@messenger/shared';
 import { MessagesService } from '../dist/modules/messages/messages.service.js';
 
 function matches(row, where) {
@@ -158,10 +158,19 @@ function createReactionsRepo(store) {
 }
 
 function createAttachmentsRepo(store) {
+  let nextId = 0;
   return {
     store,
     async findOneBy(where) {
       return store.find((a) => matches(a, where)) ?? null;
+    },
+    // Пересылка копирует вложение: заводим новую запись с тем же URL и метаданными.
+    create(values) {
+      return { id: `att-copy-${++nextId}`, ...values };
+    },
+    async save(row) {
+      if (!store.includes(row)) store.push(row);
+      return row;
     },
   };
 }
@@ -330,6 +339,68 @@ test('create: своё вложение прикрепляется, чужое �
   );
 });
 
+test('create: стикер можно отправить без текста', async () => {
+  const { service } = createService({ users: [ALICE], members: [member(ALICE.id)] });
+  const stickerId = STICKERS[0].id;
+
+  const msg = await service.create({
+    roomId: ROOM,
+    authorId: ALICE.id,
+    text: '',
+    stickerId,
+  });
+
+  assert.equal(msg.text, '');
+  assert.equal(msg.stickerId, stickerId);
+  assert.equal(msg.attachment, null);
+});
+
+test('create: неизвестный стикер отклоняется', async () => {
+  const { service, messageStore } = createService({
+    users: [ALICE],
+    members: [member(ALICE.id)],
+  });
+
+  await assert.rejects(
+    service.create({
+      roomId: ROOM,
+      authorId: ALICE.id,
+      text: '',
+      stickerId: 'not-a-sticker',
+    }),
+    BadRequestException,
+  );
+  assert.equal(messageStore.length, 0);
+});
+
+test('create: метаданные вложения по умолчанию — file и null длительность', async () => {
+  const attachment = {
+    id: 'att-old',
+    ownerId: ALICE.id,
+    url: '/uploads/old.pdf',
+    name: 'old.pdf',
+    size: 10,
+    mime: 'application/pdf',
+    width: null,
+    height: null,
+  };
+  const { service } = createService({
+    users: [ALICE],
+    members: [member(ALICE.id)],
+    attachments: [attachment],
+  });
+
+  const msg = await service.create({
+    roomId: ROOM,
+    authorId: ALICE.id,
+    text: '',
+    attachmentId: attachment.id,
+  });
+
+  assert.equal(msg.attachment.kind, AttachmentKind.File);
+  assert.equal(msg.attachment.durationMs, null);
+});
+
 test('edit: автор меняет текст, ставится editedAt и шлётся событие', async () => {
   const { service, messageStore, events } = createService({
     users: [ALICE],
@@ -435,6 +506,16 @@ test('reactions: недопустимый эмодзи отклоняется', 
   assert.ok(ReactionEmoji.includes('👍'));
 });
 
+test('removeReaction: недопустимый эмодзи отклоняется', async () => {
+  const { service } = createService({ users: [ALICE], members: [member(ALICE.id)] });
+  const msg = await service.create({ roomId: ROOM, authorId: ALICE.id, text: 'x' });
+
+  await assert.rejects(
+    service.removeReaction(msg.id, ROOM, ALICE.id, '💩'),
+    BadRequestException,
+  );
+});
+
 test('forward: копирует текст и вложение, сохраняет снимок источника', async () => {
   const { service, messageStore, events } = createService({
     users: [ALICE, BOB],
@@ -464,6 +545,48 @@ test('forward: нельзя переслать в чат, где ты не уч�
     service.forward(source.id, ROOM, 'room-2', ALICE.id),
     ForbiddenException,
   );
+});
+
+test('forward: копирует голосовое вложение и стикер вместе с метаданными', async () => {
+  const attachment = {
+    id: 'att-voice',
+    ownerId: BOB.id,
+    url: '/uploads/voice.m4a',
+    name: 'voice.m4a',
+    size: 128,
+    mime: 'audio/mp4',
+    width: null,
+    height: null,
+    kind: AttachmentKind.Voice,
+    durationMs: 12_000,
+  };
+  const { service, attachmentStore } = createService({
+    users: [ALICE, BOB],
+    members: [
+      member(ALICE.id),
+      member(BOB.id),
+      { roomId: 'room-2', userId: ALICE.id, role: 'member' },
+    ],
+    attachments: [attachment],
+  });
+  const source = await service.create({
+    roomId: ROOM,
+    authorId: BOB.id,
+    text: '',
+    attachmentId: attachment.id,
+    stickerId: STICKERS[0].id,
+  });
+
+  const forwarded = await service.forward(source.id, ROOM, 'room-2', ALICE.id);
+
+  assert.equal(forwarded.stickerId, STICKERS[0].id);
+  assert.ok(forwarded.attachment);
+  assert.notEqual(forwarded.attachment.id, attachment.id);
+  assert.equal(forwarded.attachment.url, attachment.url);
+  assert.equal(forwarded.attachment.kind, AttachmentKind.Voice);
+  assert.equal(forwarded.attachment.durationMs, 12_000);
+  assert.equal(attachmentStore.length, 2);
+  assert.equal(attachmentStore[1].ownerId, ALICE.id);
 });
 
 test('findByRoom: только участник видит историю, свежие сверху заготовки', async () => {

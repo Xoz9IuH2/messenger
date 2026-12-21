@@ -6,6 +6,10 @@ import { useThemeColors } from '../../theme/theme';
 export default function TabsLayout() {
   const insets = useSafeAreaInsets();
   const colors = useThemeColors();
+  // Нижний отступ под системную навигацию Android (3 кнопки / жесты):
+  // в edge-to-edge таб-бар рисуется под панелью системы, поэтому к её высоте
+  // добавляем собственный запас, чтобы иконки и подписи были выше кнопок.
+  const bottomInset = Math.max(insets.bottom, 12);
 
   return (
     <Tabs
@@ -16,8 +20,8 @@ export default function TabsLayout() {
         tabBarStyle: {
           backgroundColor: colors.bgWhite,
           borderTopColor: colors.borderColor,
-          height: 60 + insets.bottom,
-          paddingBottom: insets.bottom + 8,
+          height: 60 + bottomInset,
+          paddingBottom: bottomInset,
           paddingTop: 8,
         },
         tabBarLabelStyle: {

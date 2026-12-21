@@ -1,7 +1,7 @@
 import { FormEvent, useEffect, useState } from 'react';
 import { Limits, type Room, type RoomMember } from '@messenger/shared';
 import { useAuth } from '../lib/auth-context';
-import { apiRequest } from '../lib/api';
+import { apiRequest, attachmentUrl } from '../lib/api';
 import { ConfirmDialog } from './ConfirmDialog';
 import { toInitials } from '../lib/format';
 
@@ -189,7 +189,17 @@ export function GroupInfoDialog({
             ) : (
               members.map((m) => (
                 <div key={m.userId} className="member-row">
-                  <div className="member-avatar">{toInitials(m.username)}</div>
+                  <div className="member-avatar">
+                    {m.avatarUrl ? (
+                      <img
+                        src={attachmentUrl(m.avatarUrl)}
+                        alt=""
+                        className="avatar-img"
+                      />
+                    ) : (
+                      toInitials(m.username)
+                    )}
+                  </div>
                   <div className="member-info">
                     <span className="member-name">
                       @{m.username}

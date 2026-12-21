@@ -1,8 +1,8 @@
 import { useMemo, useState } from 'react';
-import { RoomType, type Room } from '@messenger/shared';
+import { RoomType, roomPreviewText, type Room } from '@messenger/shared';
 import { useChats } from '../lib/chats-context';
 import { usePresence } from '../lib/presence-context';
-import { apiRequest } from '../lib/api';
+import { apiRequest, attachmentUrl } from '../lib/api';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { CreateGroupDialog } from '../components/CreateGroupDialog';
 import { MessageSearchView } from '../components/MessageSearchView';
@@ -53,7 +53,7 @@ export function ChatsListView() {
     if (!q) return rooms;
     return rooms.filter((r) => {
       const label = roomLabel(r).toLowerCase();
-      const preview = (r.lastMessage?.text ?? '').toLowerCase();
+      const preview = roomPreviewText(r).toLowerCase();
       return label.includes(q) || preview.includes(q);
     });
   }, [rooms, query]);
@@ -83,8 +83,8 @@ export function ChatsListView() {
       <MessageSearchView
         rooms={rooms}
         variant="desktop"
-        onOpenRoom={(room) => {
-          setActiveRoom(room);
+        onOpenRoom={(room, messageId) => {
+          setActiveRoom(room, messageId ?? null);
           setSearchMode(false);
         }}
         onClose={() => setSearchMode(false)}
@@ -165,17 +165,39 @@ export function ChatsListView() {
                 tabIndex={0}
               >
                 <div className="list-avatar">
-                  {toInitials(label)}
+                  {room.peer?.avatarUrl ? (
+                    <img
+                      src={attachmentUrl(room.peer.avatarUrl)}
+                      alt=""
+                      className="avatar-img"
+                    />
+                  ) : (
+                    toInitials(label)
+                  )}
                   {peerOnline ? <span className="presence-dot" /> : null}
                 </div>
                 <div className="list-info">
                   <h4>
-                    <span className="name">{label}</span>
+                    <span className="name">
+                      {room.pinned ? (
+                        <i
+                          className="fas fa-thumbtack list-flag"
+                          title="Закреплён"
+                        />
+                      ) : null}
+                      {label}
+                    </span>
                     <span className="time">
+                      {room.muted ? (
+                        <i
+                          className="fas fa-bell-slash list-flag"
+                          title="Уведомления отключены"
+                        />
+                      ) : null}
                       {formatPreviewTime(room.lastMessage?.createdAt)}
                     </span>
                   </h4>
-                  <p>{room.lastMessage?.text ?? 'Нет сообщений'}</p>
+                  <p>{roomPreviewText(room)}</p>
                 </div>
                 {room.unreadCount > 0 ? (
                   <span className="unread-badge">

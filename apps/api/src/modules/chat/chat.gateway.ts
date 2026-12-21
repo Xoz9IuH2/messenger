@@ -1,4 +1,4 @@
-import { Logger } from '@nestjs/common';
+import { Logger, BadRequestException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import {
   ConnectedSocket,
@@ -12,6 +12,7 @@ import {
 import {
   Limits,
   WsEvents,
+  messagePreviewText,
   type AuthUser,
   type RoomDeletedPayload,
   type RoomUpdatedPayload,
@@ -26,9 +27,11 @@ import {
   type SessionsRevokedEvent,
 } from '../../common/events.js';
 import {
+  MESSAGE_DELETED_EVENT,
   MESSAGE_NEW_EVENT,
   MESSAGE_UPDATED_EVENT,
   MessagesService,
+  type MessageDeletedEvent,
   type MessageNewEvent,
   type MessageUpdatedEvent,
 } from '../messages/messages.service.js';
@@ -187,13 +190,13 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       return;
     }
 
-    const { roomId, text, replyToId, attachmentId } = readMessage(body);
+    const { roomId, text, replyToId, attachmentId, stickerId } = readMessage(body);
     if (!roomId) {
       return this.fail(client, 'invalid', 'Ожидается roomId');
     }
 
     const cleanText = text.trim();
-    if (!cleanText && !attachmentId) {
+    if (!cleanText && !attachmentId && !stickerId) {
       return this.fail(client, 'invalid', 'Сообщение не может быть пустым');
     }
     if (cleanText.length > Limits.messageMax) {
@@ -204,23 +207,30 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       return this.fail(client, 'forbidden', 'Ты не участник этого чата');
     }
 
+    let created;
     try {
       // Рассылку делает MessagesService событием MESSAGE_NEW_EVENT: так и сокет,
       // и HTTP-пересылка доходят до получателей одинаково.
-      await this.messagesService.create({
+      created = await this.messagesService.create({
         roomId,
         authorId: user.id,
         text: cleanText,
         replyToId,
         attachmentId,
+        stickerId,
       });
-    } catch {
+    } catch (error) {
+      if (error instanceof BadRequestException) {
+        return this.fail(client, 'invalid', error.message);
+      }
       // Снимок ответа не найден, чужое вложение или чужой чат — не сохраняем.
       return this.fail(client, 'invalid', 'Не удалось отправить сообщение');
     }
 
     // Пуш — в фоне: ошибка доставки не должна ломать само сообщение.
-    void this.notifyOfflineMembers(roomId, user, cleanText);
+    // Для сообщения без текста (фото, стикер, голосовое) показываем подпись.
+    const preview = cleanText || messagePreviewText(created) || 'Новое сообщение';
+    void this.notifyOfflineMembers(roomId, user, preview);
   }
 
   /**
@@ -239,6 +249,10 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       const members = await this.roomsService.listMembers(roomId, author.id);
       for (const member of members) {
         if (member.userId === author.id || online.has(member.userId)) {
+          continue;
+        }
+        // В чате с выключенными уведомлениями push не шлём.
+        if (member.muted) {
           continue;
         }
         try {
@@ -330,6 +344,15 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     this.server.to(event.roomId).emit(WsEvents.MessageNew, event.message);
   }
 
+  /** Сообщение удалили у всех — убираем его из лент у всех участников. */
+  @OnEvent(MESSAGE_DELETED_EVENT)
+  handleMessageDeleted(event: MessageDeletedEvent): void {
+    this.server.to(event.roomId).emit(WsEvents.MessageDeleted, {
+      roomId: event.roomId,
+      messageId: event.messageId,
+    });
+  }
+
   /**
    * Пароль сброшен: закрываем все сокеты пользователя. HTTP-запросы уже
    * отсекаются по tokenVersion, а открытый сокет без этого продолжал бы
@@ -372,17 +395,20 @@ function readMessage(body: unknown): {
   text: string;
   replyToId?: string;
   attachmentId?: string;
+  stickerId?: string;
 } {
   if (!body || typeof body !== 'object') {
     return { roomId: null, text: '' };
   }
-  const { roomId, text, replyToId, attachmentId } = body as Partial<SendMessagePayload>;
+  const { roomId, text, replyToId, attachmentId, stickerId } =
+    body as Partial<SendMessagePayload>;
   return {
     roomId: typeof roomId === 'string' ? roomId : null,
     text: typeof text === 'string' ? text : '',
     replyToId: typeof replyToId === 'string' && replyToId ? replyToId : undefined,
     attachmentId:
       typeof attachmentId === 'string' && attachmentId ? attachmentId : undefined,
+    stickerId: typeof stickerId === 'string' && stickerId ? stickerId : undefined,
   };
 }
 

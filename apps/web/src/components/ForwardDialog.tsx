@@ -1,15 +1,16 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { RoomType, type Room } from '@messenger/shared';
 import { useChats } from '../lib/chats-context';
 import { toInitials } from '../lib/format';
+import { attachmentUrl } from '../lib/api';
 
 interface Props {
   open: boolean;
-  /** Сообщение, которое пересылаем; null — диалог закрыт. */
-  messageId: string | null;
+  /** Сообщения, которые пересылаем; пустой список — диалог закрыт. */
+  messageIds: string[];
   currentRoomId: string;
   onClose: () => void;
-  onForward: (messageId: string, toRoomId: string) => Promise<void>;
+  onForward: (messageId: string, toRoomId: string, caption?: string) => Promise<void>;
 }
 
 function roomLabel(room: Room): string {
@@ -21,7 +22,7 @@ function roomLabel(room: Room): string {
 /** Выбор чата для пересылки. Текущий чат из списка исключён. */
 export function ForwardDialog({
   open,
-  messageId,
+  messageIds,
   currentRoomId,
   onClose,
   onForward,
@@ -29,17 +30,28 @@ export function ForwardDialog({
   const { rooms } = useChats();
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [caption, setCaption] = useState('');
 
-  if (!open || !messageId) return null;
+  // Каждый новый вызов диалога начинается с пустой подписи и без ошибок.
+  useEffect(() => {
+    if (open) {
+      setCaption('');
+      setError(null);
+    }
+  }, [open, messageIds.length]);
+
+  if (!open || messageIds.length === 0) return null;
 
   const targets = rooms.filter((r) => r.id !== currentRoomId);
 
   async function pick(roomId: string) {
-    if (busyId || !messageId) return;
+    if (busyId || messageIds.length === 0) return;
     setBusyId(roomId);
     setError(null);
     try {
-      await onForward(messageId, roomId);
+      for (const id of messageIds) {
+        await onForward(id, roomId, caption.trim() || undefined);
+      }
       setBusyId(null);
       onClose();
     } catch (err) {
@@ -51,13 +63,31 @@ export function ForwardDialog({
   return (
     <div className="modal-backdrop" onClick={busyId ? undefined : onClose}>
       <div className="modal-card modal-left" onClick={(e) => e.stopPropagation()}>
-        <h3 className="modal-title">Переслать сообщение</h3>
+        <h3 className="modal-title">
+          {messageIds.length > 1
+            ? `Переслать сообщений: ${messageIds.length}`
+            : 'Переслать сообщение'}
+        </h3>
+        <label className="forward-caption">
+          <span>Подпись (необязательно)</span>
+          <textarea
+            value={caption}
+            onChange={(e) => setCaption(e.target.value)}
+            placeholder="Добавить комментарий к пересылке…"
+            rows={2}
+            maxLength={4000}
+            disabled={busyId !== null}
+          />
+        </label>
         {targets.length === 0 ? (
           <p className="modal-message">Нет других чатов, куда можно переслать.</p>
         ) : (
           <div className="forward-list">
             {targets.map((room) => {
               const label = roomLabel(room);
+              const avatar = room.peer?.avatarUrl
+                ? attachmentUrl(room.peer.avatarUrl)
+                : null;
               return (
                 <button
                   key={room.id}
@@ -66,7 +96,13 @@ export function ForwardDialog({
                   disabled={busyId !== null}
                   onClick={() => void pick(room.id)}
                 >
-                  <span className="forward-avatar">{toInitials(label)}</span>
+                  <span className="forward-avatar">
+                    {avatar ? (
+                      <img src={avatar} alt="" className="avatar-img" />
+                    ) : (
+                      toInitials(label)
+                    )}
+                  </span>
                   <span className="forward-name">{label}</span>
                   {busyId === room.id ? (
                     <i className="fas fa-spinner fa-spin" />

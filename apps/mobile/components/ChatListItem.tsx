@@ -20,6 +20,9 @@ interface Props {
   online?: boolean;
   unreadCount?: number;
   onPress?: () => void;
+  avatarUrl?: string | null;
+  pinned?: boolean;
+  muted?: boolean;
 }
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
@@ -33,6 +36,9 @@ export function ChatListItem({
   online,
   unreadCount = 0,
   onPress,
+  avatarUrl,
+  pinned,
+  muted,
 }: Props) {
   const styles = useStyles(stylesFor);
   const scale = useSharedValue(1);
@@ -61,13 +67,19 @@ export function ChatListItem({
       onPress={onPress}
       style={[styles.container, animStyle]}
     >
-      <Avatar initials={initials} online={online} />
+      <Avatar initials={initials} online={online} avatarUrl={avatarUrl} />
       <View style={styles.body}>
         <View style={styles.row}>
           <Text style={styles.name} numberOfLines={1}>
+            {pinned ? '📌 ' : ''}
             {name}
           </Text>
-          {!!time && <Text style={styles.time}>{time}</Text>}
+          {!!time && (
+            <Text style={styles.time}>
+              {muted ? '🔕 ' : ''}
+              {time}
+            </Text>
+          )}
         </View>
         <View style={styles.row}>
           <Text

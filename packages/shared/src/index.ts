@@ -9,6 +9,7 @@ export * from './phone.js';
 // Общие чистые помощники для фронтенда (web + mobile).
 export * from './format.js';
 export * from './chat.js';
+export * from './stickers.js';
 
 // --- Пользователь ---
 /**
@@ -20,12 +21,15 @@ export interface UserProfile {
   username: string;
   email: string | null;
   phoneHash: string | null;
+  /** Относительный URL аватара (`/uploads/...`) или null. */
+  avatarUrl: string | null;
 }
 
 export interface User {
   id: string;
   username: string;
   createdAt: string; // ISO-строка
+  avatarUrl?: string | null;
 }
 
 /** То же самое, но в том виде, в котором сервер кладёт автора в токен и в `request.user`. */
@@ -59,6 +63,12 @@ export interface MessageReplyPreview {
   authorUsername: string;
   /** Текст исходного сообщения на момент ответа (обрезан до replyPreviewMax). */
   text: string;
+  /** Медиа-подсказка для превью цитаты: тип вложения исходного сообщения. */
+  attachmentKind?: AttachmentKind | null;
+  attachmentMime?: string | null;
+  attachmentName?: string | null;
+  /** id стикера исходного сообщения, если цитируется стикер. */
+  stickerId?: string | null;
 }
 
 /**
@@ -80,8 +90,19 @@ export interface MessageReaction {
 }
 
 /**
+ * Назначение вложения. `file` — обычный файл (фото, видео, музыка, документ),
+ * `voice` — запись голосового сообщения: рендерится отдельным плеером.
+ */
+export const AttachmentKind = {
+  File: 'file',
+  Voice: 'voice',
+} as const;
+
+export type AttachmentKind = (typeof AttachmentKind)[keyof typeof AttachmentKind];
+
+/**
  * Вложение сообщения. Файл лежит на диске рядом с API, а в БД храним только
- * метаданные и URL. `width`/`height` заполняются для картинок, чтобы до
+ * метаданные и URL. `width`/`height` заполняются для картинок и видео, чтобы до
  * загрузки файла резервировать место и не дёргать вёрстку.
  */
 export interface Attachment {
@@ -94,6 +115,10 @@ export interface Attachment {
   mime: string;
   width: number | null;
   height: number | null;
+  /** Обычный файл или голосовое сообщение. */
+  kind: AttachmentKind;
+  /** Длительность аудио/голосового в миллисекундах, если известна. */
+  durationMs: number | null;
 }
 
 /** Снимок источника при пересылке: видно, от кого пришло сообщение. */
@@ -118,6 +143,8 @@ export interface Message {
   reactions: MessageReaction[];
   /** Вложение или null. */
   attachment: Attachment | null;
+  /** id стикера из общего набора `STICKERS` или null, если это не стикер. */
+  stickerId: string | null;
   /** Переслано от кого-то — снимок источника или null. */
   forwardedFrom: MessageForwardPreview | null;
   /** Доставлено получателю (ISO) или null. */
@@ -153,12 +180,16 @@ export interface RoomMember {
   username: string;
   role: MemberRole;
   joinedAt: string;
+  avatarUrl?: string | null;
+  /** Отключены ли уведомления чата у этого участника. */
+  muted?: boolean;
 }
 
 /** Собеседник по личке. У общей комнаты собеседника нет — там null. */
 export interface RoomPeer {
   id: string;
   username: string;
+  avatarUrl?: string | null;
 }
 
 /**
@@ -170,6 +201,11 @@ export interface RoomLastMessage {
   text: string;
   createdAt: string; // ISO-строка
   authorUsername: string;
+  /** Метаданные для превью, когда текста нет (вложение или стикер). */
+  attachmentKind?: AttachmentKind | null;
+  attachmentMime?: string | null;
+  attachmentName?: string | null;
+  stickerId?: string | null;
 }
 
 /**
@@ -200,6 +236,7 @@ export interface Room {
 export interface UserPreview {
   id: string;
   username: string;
+  avatarUrl?: string | null;
 }
 
 // --- Контакты аккаунта (синхронизация между устройствами) ---
@@ -230,6 +267,8 @@ export const WsEvents = {
   Typing: 'typing:update',
   /** Статусы сообщений изменились. Payload — MessageStatusPayload. */
   MessageStatus: 'message:status',
+  /** Сообщение удалено у всех. Payload — MessageDeletedPayload. */
+  MessageDeleted: 'message:deleted',
   /** Сервер шлёт клиенту, если он попытался сделать что-то недозволенное. */
   Error: 'chat:error',
 } as const;
@@ -250,6 +289,8 @@ export interface SendMessagePayload {
   replyToId?: string;
   /** id ранее загруженного вложения (необязательно). */
   attachmentId?: string;
+  /** id стикера из общего набора (необязательно). */
+  stickerId?: string;
 }
 
 /** Тело `POST /rooms/:roomId/messages/:id/reactions`: поставить реакцию. */
@@ -260,6 +301,19 @@ export interface ReactionRequest {
 /** Тело `POST /rooms/:roomId/messages/:id/forward`: переслать в другой чат. */
 export interface ForwardMessageRequest {
   toRoomId: string;
+  /** Подпись к пересылаемому сообщению (если задана — заменяет исходный текст). */
+  caption?: string;
+}
+
+/** Payload WsEvents.MessageDeleted: сообщение удалено у всех участников. */
+export interface MessageDeletedPayload {
+  roomId: string;
+  messageId: string;
+}
+
+/** Тело `PATCH /users/me/avatar`: относительный URL загруженного аватара или null. */
+export interface SetAvatarRequest {
+  avatarUrl: string | null;
 }
 
 /** Тело `PATCH /rooms/:roomId/messages/:id`: изменить текст своего сообщения. */
@@ -389,6 +443,10 @@ export const Limits = {
   reactionsPerMessage: 20,
   /** Максимальный размер вложения в байтах (25 МБ). */
   attachmentMaxBytes: 25 * 1024 * 1024,
+  /** Максимальная длительность голосового сообщения (5 минут). */
+  voiceMaxDurationMs: 5 * 60 * 1000,
+  /** Максимальная длительность любого аудио-вложения (1 час). */
+  attachmentDurationMaxMs: 60 * 60 * 1000,
 } as const;
 
 // --- Восстановление доступа по email ---

@@ -19,6 +19,11 @@ export class SearchController {
     @Query() query: SearchMessagesQueryDto,
     @CurrentUser() user: AuthUser,
   ): Promise<Message[]> {
-    return this.messagesService.search(user.id, query.q, query.limit);
+    return this.messagesService.search(
+      user.id,
+      query.q ?? '',
+      query.limit,
+      query.filter,
+    );
   }
 }

@@ -1,4 +1,4 @@
-import { View, Text, StyleSheet, ViewStyle } from 'react-native';
+import { View, Text, StyleSheet, ViewStyle, Image } from 'react-native';
 import Animated, {
   useAnimatedStyle,
   useSharedValue,
@@ -8,6 +8,7 @@ import Animated, {
 import { useEffect } from 'react';
 import type { ThemeColors } from '../theme/colors';
 import { useStyles, useThemeColors } from '../theme/theme';
+import { attachmentUrl } from '../lib/api';
 
 interface Props {
   initials: string;
@@ -16,6 +17,8 @@ interface Props {
   online?: boolean;
   borderColor?: string;
   delay?: number;
+  /** Относительный URL загруженного аватара (`/uploads/...`). */
+  avatarUrl?: string | null;
 }
 
 export function Avatar({
@@ -25,6 +28,7 @@ export function Avatar({
   online,
   borderColor = '#fff',
   delay = 0,
+  avatarUrl,
 }: Props) {
   const colors = useThemeColors();
   const styles = useStyles(stylesFor);
@@ -51,9 +55,16 @@ export function Avatar({
 
   return (
     <Animated.View style={[styles.wrap, dynamicStyle, animStyle]}>
-      <Text style={[styles.initials, { fontSize: size * 0.33 }]}>
-        {initials}
-      </Text>
+      {avatarUrl ? (
+        <Image
+          source={{ uri: attachmentUrl(avatarUrl) }}
+          style={{ width: size, height: size, borderRadius: size / 2 }}
+        />
+      ) : (
+        <Text style={[styles.initials, { fontSize: size * 0.33 }]}>
+          {initials}
+        </Text>
+      )}
       {online && (
         <View
           style={[

@@ -7,6 +7,7 @@ import {
   ManyToOne,
   PrimaryGeneratedColumn,
 } from 'typeorm';
+import type { AttachmentKind } from '@messenger/shared';
 import { User } from '../users/user.entity.js';
 
 /**
@@ -41,6 +42,14 @@ export class Attachment {
 
   @Column({ type: 'int', nullable: true })
   height!: number | null;
+
+  /** Назначение вложения: обычный файл или голосовое сообщение. */
+  @Column({ type: 'varchar', length: 16, default: 'file' })
+  kind!: AttachmentKind;
+
+  /** Длительность аудио/голосового в миллисекундах, если известна. */
+  @Column({ type: 'int', nullable: true })
+  durationMs!: number | null;
 
   @CreateDateColumn({ type: 'timestamptz' })
   createdAt!: Date;

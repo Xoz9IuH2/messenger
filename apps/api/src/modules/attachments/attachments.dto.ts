@@ -1,4 +1,14 @@
-import { IsNotEmpty, IsString, Length } from 'class-validator';
+import { Limits } from '@messenger/shared';
+import {
+  IsIn,
+  IsInt,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  Length,
+  Max,
+  Min,
+} from 'class-validator';
 
 /**
  * Тело `POST /attachments`. Файл передаётся в base64 (поле `data`), поэтому
@@ -18,4 +28,16 @@ export class UploadAttachmentDto {
   @IsString({ message: 'data должен быть строкой' })
   @IsNotEmpty({ message: 'Файл пустой' })
   data!: string;
+
+  /** `file` — обычный файл, `voice` — голосовое сообщение. По умолчанию `file`. */
+  @IsOptional()
+  @IsIn(['file', 'voice'], { message: 'kind должен быть file или voice' })
+  kind?: 'file' | 'voice';
+
+  /** Длительность аудио/голосового в миллисекундах (необязательно). */
+  @IsOptional()
+  @IsInt({ message: 'durationMs должен быть целым числом' })
+  @Min(1, { message: 'durationMs должен быть больше нуля' })
+  @Max(Limits.attachmentDurationMaxMs, { message: 'Слишком длинное аудио или видео' })
+  durationMs?: number;
 }

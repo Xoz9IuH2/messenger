@@ -929,8 +929,13 @@ check(
   `найдено: ${foundList.map((u) => u.username).join(',') || '—'}`,
 );
 check(
-  'в поиске только id и username (без хеша пароля)',
-  foundList.every((u) => Object.keys(u).sort().join(',') === 'id,username'),
+  'в поиске только публичные поля (id, username, avatarUrl — без хеша пароля)',
+  foundList.every(
+    (u) =>
+      Object.keys(u).every((k) => ['id', 'username', 'avatarUrl'].includes(k)) &&
+      !!u.id &&
+      !!u.username,
+  ),
 );
 const searchNoAuth = await api('GET', '/users?q=bo');
 check(
@@ -1037,9 +1042,14 @@ check(
   `код ${contactsFound.status}, найдено ${Array.isArray(contactsFound.body) ? contactsFound.body.length : '—'}`,
 );
 check(
-  'в ответе только id и username (без телефона и хэша)',
+  'в ответе только публичные поля (id, username, avatarUrl — без телефона и хэша)',
   Array.isArray(contactsFound.body) &&
-    contactsFound.body.every((u) => Object.keys(u).sort().join(',') === 'id,username'),
+    contactsFound.body.every(
+      (u) =>
+        Object.keys(u).every((k) => ['id', 'username', 'avatarUrl'].includes(k)) &&
+        !!u.id &&
+        !!u.username,
+    ),
 );
 
 const contactsDedup = await api(
@@ -1151,9 +1161,14 @@ check(
   `контактов: ${Array.isArray(aliceContacts) ? aliceContacts.length : '—'}`,
 );
 check(
-  'в /contacts только id и username',
+  'в /contacts только публичные поля (id, username, avatarUrl)',
   Array.isArray(aliceContacts) &&
-    aliceContacts.every((u) => Object.keys(u).sort().join(',') === 'id,username'),
+    aliceContacts.every(
+      (u) =>
+        Object.keys(u).every((k) => ['id', 'username', 'avatarUrl'].includes(k)) &&
+        !!u.id &&
+        !!u.username,
+    ),
 );
 
 const contactsSelfOnly = await api('POST', '/contacts', { userIds: [alice.user.id] }, alice.token);

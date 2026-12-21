@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { getUser } from '../lib/auth-storage';
 import type { User } from '@messenger/shared';
 
@@ -9,6 +9,7 @@ export interface ProfileData {
   displayUsername: string;
   initials: string;
   createdAt: string;
+  avatarUrl?: string | null;
 }
 
 export type AvatarTheme = 'amethyst' | 'lavender' | 'night' | 'sky';
@@ -38,24 +39,27 @@ export function useProfile() {
   const [data, setData] = useState<ProfileData | null>(null);
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
-    (async () => {
-      const user = await getUser<User>();
-      if (!user) {
-        setData(null);
-        setLoading(false);
-        return;
-      }
-      setData({
-        id: user.id,
-        username: user.username,
-        displayUsername: `@${user.username}`,
-        initials: toInitials(user.username),
-        createdAt: user.createdAt,
-      });
+  const load = useCallback(async () => {
+    const user = await getUser<User>();
+    if (!user) {
+      setData(null);
       setLoading(false);
-    })();
+      return;
+    }
+    setData({
+      id: user.id,
+      username: user.username,
+      displayUsername: `@${user.username}`,
+      initials: toInitials(user.username),
+      createdAt: user.createdAt,
+      avatarUrl: user.avatarUrl ?? null,
+    });
+    setLoading(false);
   }, []);
 
-  return { data, loading };
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  return { data, loading, refresh: load };
 }

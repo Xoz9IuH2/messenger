@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useState, useRef, type ChangeEvent } from 'react';
 import { Limits } from '@messenger/shared';
-import { ApiRequestError, apiRequest } from '../lib/api';
+import { ApiRequestError, apiRequest, attachmentUrl } from '../lib/api';
 import { useAuth } from '../lib/auth-context';
 import { toInitials } from '../lib/format';
+import { uploadAttachment } from '../lib/upload';
 
 type AvatarTheme = 'amethyst' | 'lavender' | 'night' | 'sky';
 
@@ -18,8 +19,64 @@ interface Props {
 }
 
 export function ProfileContent({ onOpenSettings }: Props) {
-  const { user } = useAuth();
+  const { user, updateUser } = useAuth();
   const [theme, setTheme] = useState<AvatarTheme>('amethyst');
+  const [avatarBusy, setAvatarBusy] = useState(false);
+  const [avatarPercent, setAvatarPercent] = useState(0);
+  const [avatarError, setAvatarError] = useState<string | null>(null);
+  const avatarInputRef = useRef<HTMLInputElement | null>(null);
+
+  async function onPickAvatar(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setAvatarError('Выберите изображение (jpg, png, webp…)');
+      return;
+    }
+    setAvatarError(null);
+    setAvatarBusy(true);
+    setAvatarPercent(0);
+    try {
+      const uploaded = await uploadAttachment(file, {
+        onProgress: setAvatarPercent,
+      });
+      const profile = await apiRequest<{ avatarUrl: string | null }>(
+        '/users/me/avatar',
+        {
+          method: 'PATCH',
+          body: JSON.stringify({ avatarUrl: uploaded.url }),
+        },
+      );
+      updateUser({ avatarUrl: profile.avatarUrl });
+    } catch (err) {
+      setAvatarError(
+        err instanceof Error ? err.message : 'Не удалось загрузить аватар',
+      );
+    } finally {
+      setAvatarBusy(false);
+      setAvatarPercent(0);
+    }
+  }
+
+  async function removeAvatar() {
+    if (avatarBusy) return;
+    setAvatarError(null);
+    setAvatarBusy(true);
+    try {
+      await apiRequest<{ avatarUrl: string | null }>('/users/me/avatar', {
+        method: 'PATCH',
+        body: JSON.stringify({ avatarUrl: null }),
+      });
+      updateUser({ avatarUrl: null });
+    } catch (err) {
+      setAvatarError(
+        err instanceof Error ? err.message : 'Не удалось убрать аватар',
+      );
+    } finally {
+      setAvatarBusy(false);
+    }
+  }
 
   const [email, setEmail] = useState('');
   const [emailOpen, setEmailOpen] = useState(false);
@@ -76,10 +133,53 @@ export function ProfileContent({ onOpenSettings }: Props) {
           className="profile-avatar-xl"
           style={{ background: activeColor }}
         >
-          {toInitials(user.username)}
+          {user.avatarUrl ? (
+            <img
+              src={attachmentUrl(user.avatarUrl)}
+              alt=""
+              className="avatar-img"
+            />
+          ) : (
+            toInitials(user.username)
+          )}
         </div>
         <div className="profile-name-xl">@{user.username}</div>
         <div className="profile-handle">в Aurora с {registeredAt}</div>
+        <input
+          ref={avatarInputRef}
+          type="file"
+          accept="image/*"
+          className="file-input-hidden"
+          onChange={(e) => void onPickAvatar(e)}
+        />
+        <div className="profile-avatar-actions">
+          <button
+            type="button"
+            className="profile-avatar-btn"
+            disabled={avatarBusy}
+            onClick={() => avatarInputRef.current?.click()}
+          >
+            <i className="fas fa-camera" />{' '}
+            {avatarBusy
+              ? `Загрузка…${avatarPercent > 0 ? ` ${avatarPercent}%` : ''}`
+              : 'Сменить фото'}
+          </button>
+          {user.avatarUrl ? (
+            <button
+              type="button"
+              className="profile-avatar-btn ghost"
+              disabled={avatarBusy}
+              onClick={() => void removeAvatar()}
+            >
+              Убрать фото
+            </button>
+          ) : null}
+        </div>
+        {avatarError ? (
+          <div className="banner error" style={{ marginTop: 8 }}>
+            {avatarError}
+          </div>
+        ) : null}
       </div>
 
       <div className="section-title">ОФОРМЛЕНИЕ АВАТАРА</div>

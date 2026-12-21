@@ -23,6 +23,9 @@ export function attachmentUrl(url: string): string {
 /** Через сколько миллисекунд считаем, что сервер не ответил. */
 const REQUEST_TIMEOUT_MS = 15_000;
 
+/** Загрузка вложения в base64 может идти долго — даём отдельный запас. */
+export const UPLOAD_TIMEOUT_MS = 120_000;
+
 let unauthorizedHandler: (() => void) | null = null;
 
 /** Колбэк на «токен протух»: запрос ушёл с токеном, а сервер ответил 401. */
@@ -51,6 +54,7 @@ function extractMessage(data: unknown, status: number): string {
 export async function apiRequest<T>(
   path: string,
   init: RequestInit = {},
+  timeoutMs: number = REQUEST_TIMEOUT_MS,
 ): Promise<T> {
   const headers = new Headers(init.headers);
   if (init.body && !headers.has('Content-Type')) {
@@ -63,7 +67,7 @@ export async function apiRequest<T>(
 
   // Без таймаута запрос может висеть бесконечно, а экран — в «Загрузка…».
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
 
   let response: Response;
   try {

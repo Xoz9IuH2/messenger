@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { BrowserRouter, HashRouter } from 'react-router-dom';
 import type { User } from '@messenger/shared';
 import { App } from './App';
-import { clearSession, getToken, getUser } from './lib/session';
+import { saveSession, clearSession, getToken, getUser } from './lib/session';
 import './index.css';
 
 const root = document.getElementById('root');
@@ -27,9 +27,25 @@ function Root() {
     setUser(null);
   }
 
+  function handleUpdateUser(patch: Partial<User>) {
+    setUser((prev) => {
+      if (!prev) return prev;
+      const next = { ...prev, ...patch };
+      const currentToken = getToken();
+      if (currentToken) saveSession(currentToken, next);
+      return next;
+    });
+  }
+
   return (
     <Router>
-      <App user={user} token={token} onAuthed={handleAuthed} onLogout={handleLogout} />
+      <App
+        user={user}
+        token={token}
+        onAuthed={handleAuthed}
+        onLogout={handleLogout}
+        onUpdateUser={handleUpdateUser}
+      />
     </Router>
   );
 }

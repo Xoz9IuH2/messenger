@@ -11,6 +11,7 @@ import {
   Limits,
   MemberRole,
   RoomType,
+  type AttachmentKind,
   type Room,
   type RoomLastMessage,
   type RoomMember,
@@ -54,6 +55,10 @@ interface LastMessageRow {
   // Сырое значение драйвера: pg отдаёт timestamp строкой, поэтому Date напрямую не зовём.
   createdAt: string | Date;
   authorUsername: string;
+  stickerId: string | null;
+  attachmentKind: string | null;
+  attachmentMime: string | null;
+  attachmentName: string | null;
 }
 
 @Injectable()
@@ -143,9 +148,9 @@ export class RoomsService implements OnApplicationBootstrap {
 
     const [peers, lastMessages, unread, myMemberships] = await Promise.all([
       this.peersByRoom(privateIds, userId),
-      this.lastMessagesByRoom(roomIds),
+      this.lastMessagesByRoom(roomIds, userId),
       this.unreadCountsByRoom(roomIds, userId),
-      this.members.find({ where: { userId, roomId: In(roomIds) } }),
+      this.members.find({ where: { userId, roomId: In(roomIds) } as any }),
     ]);
     const myByRoom = new Map(myMemberships.map((m) => [m.roomId, m]));
 
@@ -185,6 +190,7 @@ export class RoomsService implements OnApplicationBootstrap {
       peers.set(member.roomId, {
         id: member.userId,
         username: member.user.username,
+        avatarUrl: member.user.avatarUrl ?? null,
       });
     }
     return peers;
@@ -194,7 +200,10 @@ export class RoomsService implements OnApplicationBootstrap {
    * Последнее видимое сообщение по каждому чату — одним запросом.
    * DISTINCT ON (roomId) оставляет самую свежую строку на каждый чат.
    */
-  private async lastMessagesByRoom(roomIds: string[]): Promise<Map<string, RoomLastMessage>> {
+  private async lastMessagesByRoom(
+    roomIds: string[],
+    userId: string,
+  ): Promise<Map<string, RoomLastMessage>> {
     const result = new Map<string, RoomLastMessage>();
     if (roomIds.length === 0) {
       return result;
@@ -203,13 +212,19 @@ export class RoomsService implements OnApplicationBootstrap {
     const rows = await this.messages
       .createQueryBuilder('message')
       .leftJoin('users', 'author', 'author.id = message."authorId"')
+      .leftJoin('attachments', 'attachment', 'attachment.id = message."attachmentId"')
       .select(
-        'DISTINCT ON (message."roomId") message."id", message."roomId", message."text", message."createdAt", author."username" AS "authorUsername"',
+        'DISTINCT ON (message."roomId") message."id", message."roomId", message."text", message."createdAt", message."stickerId", author."username" AS "authorUsername", attachment."kind" AS "attachmentKind", attachment."mime" AS "attachmentMime", attachment."name" AS "attachmentName"',
       )
       .where('message."roomId" IN (:...roomIds)', { roomIds })
       // TypeORM сам добавляет "deletedAt IS NULL"; пишем явно, чтобы это
       // не было тайной и не отвалилось при смене настроек репозитория.
       .andWhere('message."deletedAt" IS NULL')
+      // Сообщения, скрытые этим пользователем у себя, не считаем последними.
+      .andWhere(
+        'NOT EXISTS (SELECT 1 FROM message_hidden mh WHERE mh."messageId" = message."id" AND mh."userId" = :userId)',
+        { userId },
+      )
       .orderBy('message."roomId"', 'ASC')
       .addOrderBy('message."createdAt"', 'DESC')
       .getRawMany<LastMessageRow>();
@@ -220,6 +235,10 @@ export class RoomsService implements OnApplicationBootstrap {
         text: row.text,
         createdAt: new Date(row.createdAt).toISOString(),
         authorUsername: row.authorUsername,
+        stickerId: row.stickerId ?? null,
+        attachmentKind: (row.attachmentKind as AttachmentKind | null) ?? null,
+        attachmentMime: row.attachmentMime ?? null,
+        attachmentName: row.attachmentName ?? null,
       });
     }
     return result;
@@ -254,6 +273,10 @@ export class RoomsService implements OnApplicationBootstrap {
       .where('message."roomId" IN (:...roomIds)', { roomIds })
       .andWhere('message."deletedAt" IS NULL')
       .andWhere('message."authorId" <> :userId', { userId })
+      .andWhere(
+        'NOT EXISTS (SELECT 1 FROM message_hidden mh WHERE mh."messageId" = message."id" AND mh."userId" = :userId)',
+        { userId },
+      )
       .andWhere(
         'message."createdAt" > COALESCE(member."lastReadAt", member."joinedAt")',
       )
@@ -305,7 +328,9 @@ export class RoomsService implements OnApplicationBootstrap {
       relations: { user: true },
       order: { joinedAt: 'ASC' },
     });
-    return members.map((member) => toSharedMember(member, member.user.username));
+    return members.map((member) =>
+      toSharedMember(member, member.user.username, member.user.avatarUrl ?? null),
+    );
   }
 
   async updateSettings(
@@ -488,7 +513,7 @@ export class RoomsService implements OnApplicationBootstrap {
 
     const existing = await this.members.findOneBy({ roomId, userId: target.id });
     if (existing) {
-      return toSharedMember(existing, target.username);
+      return toSharedMember(existing, target.username, target.avatarUrl ?? null);
     }
 
     const count = await this.members.countBy({ roomId });
@@ -502,7 +527,7 @@ export class RoomsService implements OnApplicationBootstrap {
       this.members.create({ roomId, userId: target.id, role: MemberRole.Member }),
     );
     this.notifyRoomUpdated(roomId, [target.id]);
-    return toSharedMember(member, target.username);
+    return toSharedMember(member, target.username, target.avatarUrl ?? null);
   }
 
   /**
@@ -626,12 +651,18 @@ function compareRooms(a: Room, b: Room): number {
   return Date.parse(b.createdAt) - Date.parse(a.createdAt);
 }
 
-function toSharedMember(member: RoomMemberEntity, username: string): RoomMember {
+function toSharedMember(
+  member: RoomMemberEntity,
+  username: string,
+  avatarUrl: string | null = null,
+): RoomMember {
   return {
     roomId: member.roomId,
     userId: member.userId,
     username,
     role: member.role,
     joinedAt: member.joinedAt.toISOString(),
+    avatarUrl,
+    muted: member.muted ?? false,
   };
 }

@@ -6,6 +6,7 @@ import {
   ScrollView,
   Pressable,
   ActivityIndicator,
+  Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -19,12 +20,74 @@ import {
 import type { ThemeColors } from '../../theme/colors';
 import { useStyles, useThemeColors } from '../../theme/theme';
 import { router } from 'expo-router';
+import * as ImagePicker from 'expo-image-picker';
+import { apiRequest } from '../../lib/api';
+import { getUser, saveUser } from '../../lib/auth-storage';
+import { errorMessage } from '../../lib/error-message';
+import { guessMime, uploadAttachment } from '../../lib/upload';
+import type { User, UserProfile } from '@messenger/shared';
 
 export default function ProfileScreen() {
   const colors = useThemeColors();
   const styles = useStyles(stylesFor);
-  const { data, loading } = useProfile();
+  const { data, loading, refresh } = useProfile();
   const [theme, setTheme] = useState<AvatarTheme>('amethyst');
+  const [avatarBusy, setAvatarBusy] = useState(false);
+
+  /** Сохраняет новый avatarUrl в профиль на сервере и в локальном кэше. */
+  const applyAvatar = async (avatarUrl: string | null) => {
+    const profile = await apiRequest<UserProfile>('/users/me/avatar', {
+      method: 'PATCH',
+      body: { avatarUrl },
+    });
+    const cached = await getUser<User>();
+    if (cached) {
+      await saveUser({ ...cached, avatarUrl: profile.avatarUrl ?? null });
+    }
+    await refresh();
+  };
+
+  const pickAvatar = async () => {
+    if (avatarBusy) return;
+    try {
+      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!permission.granted) return;
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        quality: 0.85,
+        allowsEditing: true,
+        aspect: [1, 1],
+      });
+      if (result.canceled) return;
+      const asset = result.assets[0];
+      if (!asset) return;
+      setAvatarBusy(true);
+      const name = asset.fileName ?? `avatar-${Date.now()}.jpg`;
+      const uploaded = await uploadAttachment({
+        uri: asset.uri,
+        name,
+        mime: asset.mimeType ?? guessMime(name, 'image/jpeg'),
+        size: asset.fileSize ?? null,
+      });
+      await applyAvatar(uploaded.url);
+    } catch (e: unknown) {
+      Alert.alert('Аватар', errorMessage(e, 'Не удалось загрузить аватар'));
+    } finally {
+      setAvatarBusy(false);
+    }
+  };
+
+  const removeAvatar = async () => {
+    if (avatarBusy) return;
+    setAvatarBusy(true);
+    try {
+      await applyAvatar(null);
+    } catch (e: unknown) {
+      Alert.alert('Аватар', errorMessage(e, 'Не удалось убрать аватар'));
+    } finally {
+      setAvatarBusy(false);
+    }
+  };
 
   if (loading) {
     return (
@@ -66,10 +129,38 @@ export default function ProfileScreen() {
         showsVerticalScrollIndicator={false}
       >
         <Animated.View entering={FadeIn.duration(300)} style={styles.hero}>
-          <Avatar initials={data.initials} size={110} color={activeColor} />
+          <Avatar
+            initials={data.initials}
+            size={110}
+            color={activeColor}
+            avatarUrl={data.avatarUrl}
+          />
 
           <Text style={styles.username}>{data.displayUsername}</Text>
           <Text style={styles.registered}>В приложении с {registeredAt}</Text>
+          <View style={styles.avatarActions}>
+            <Pressable
+              onPress={() => void pickAvatar()}
+              disabled={avatarBusy}
+              style={[styles.avatarBtn, avatarBusy && { opacity: 0.6 }]}
+            >
+              <Ionicons name="camera-outline" size={16} color="#fff" />
+              <Text style={styles.avatarBtnText}>
+                {avatarBusy ? 'Загрузка…' : 'Сменить фото'}
+              </Text>
+            </Pressable>
+            {data.avatarUrl ? (
+              <Pressable
+                onPress={() => void removeAvatar()}
+                disabled={avatarBusy}
+                style={[styles.avatarBtn, styles.avatarBtnGhost]}
+              >
+                <Text style={[styles.avatarBtnText, { color: colors.primary }]}>
+                  Убрать
+                </Text>
+              </Pressable>
+            ) : null}
+          </View>
         </Animated.View>
 
         <Text style={styles.sectionTitle}>ОФОРМЛЕНИЕ АВАТАРА</Text>
@@ -182,6 +273,24 @@ const stylesFor = (colors: ThemeColors) => StyleSheet.create({
     color: colors.textMuted,
     marginTop: 2,
   },
+  avatarActions: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 10,
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+  },
+  avatarBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 12,
+    backgroundColor: colors.primary,
+  },
+  avatarBtnGhost: { backgroundColor: colors.primaryBg },
+  avatarBtnText: { color: '#fff', fontSize: 13, fontWeight: '600' },
 
   sectionTitle: {
     fontSize: 12,

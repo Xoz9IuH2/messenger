@@ -29,6 +29,10 @@ export class User {
   @Column({ type: 'varchar', nullable: true })
   phoneHash!: string | null;
 
+  /** Относительный URL аватара (`/uploads/...`) или NULL — тогда инициалы. */
+  @Column({ type: 'varchar', length: 255, nullable: true })
+  avatarUrl!: string | null;
+
   /**
    * Email в том виде, как его ввёл пользователь. NULL — email ещё не привязан,
    * поэтому старые аккаунты продолжают работать после миграции.

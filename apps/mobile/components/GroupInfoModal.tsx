@@ -9,12 +9,13 @@ import {
   ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
+  Image,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Limits, type Room, type RoomMember } from '@messenger/shared';
 import { AuthInput } from './AuthInput';
 import { ConfirmModal } from './ConfirmModal';
-import { apiRequest } from '../lib/api';
+import { apiRequest, attachmentUrl } from '../lib/api';
 import { errorMessage } from '../lib/error-message';
 import { getToken, getUser } from '../lib/auth-storage';
 import { toInitials } from '../lib/format';
@@ -241,9 +242,16 @@ export function GroupInfoModal({
                   {members.map((m) => (
                     <View key={m.userId} style={styles.memberRow}>
                       <View style={styles.memberAvatar}>
-                        <Text style={styles.memberAvatarText}>
-                          {toInitials(m.username)}
-                        </Text>
+                        {m.avatarUrl ? (
+                          <Image
+                            source={{ uri: attachmentUrl(m.avatarUrl) }}
+                            style={styles.memberAvatarImg}
+                          />
+                        ) : (
+                          <Text style={styles.memberAvatarText}>
+                            {toInitials(m.username)}
+                          </Text>
+                        )}
                       </View>
                       <View style={styles.flex}>
                         <Text style={styles.memberName} numberOfLines={1}>
@@ -422,7 +430,9 @@ const stylesFor = (colors: ThemeColors) => StyleSheet.create({
     backgroundColor: colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
+    overflow: 'hidden',
   },
+  memberAvatarImg: { width: 36, height: 36, borderRadius: 18 },
   memberAvatarText: { color: '#fff', fontSize: 13, fontWeight: '700' },
   memberName: { fontSize: 14, fontWeight: '600', color: colors.textPrimary },
   memberRole: { fontSize: 11, color: colors.primary, fontWeight: '600' },

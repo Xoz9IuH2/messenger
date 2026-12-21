@@ -111,6 +111,17 @@ export default function ChatsScreen() {
         <View style={styles.headerActions}>
           <Pressable
             hitSlop={10}
+            onPress={() => router.push('/search')}
+            accessibilityLabel="Поиск по сообщениям"
+          >
+            <Ionicons
+              name="search-outline"
+              size={24}
+              color={colors.textPrimary}
+            />
+          </Pressable>
+          <Pressable
+            hitSlop={10}
             onPress={() => setGroupModalVisible(true)}
             accessibilityLabel="Новая группа"
           >
@@ -175,6 +186,9 @@ export default function ChatsScreen() {
               justUpdated={item.justUpdated}
               online={isOnline(item.id, peerByRoom.get(item.id))}
               unreadCount={item.unreadCount}
+              avatarUrl={item.avatarUrl}
+              pinned={item.pinned}
+              muted={item.muted}
               onPress={() => router.push(`/chat/${item.id}`)}
             />
           )}

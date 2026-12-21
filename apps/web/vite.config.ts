@@ -24,6 +24,8 @@ export default defineConfig({
     strictPort: true,
     proxy: {
       '/auth': { target: API_TARGET, changeOrigin: true },
+      '/attachments': { target: API_TARGET, changeOrigin: true },
+      '/uploads': { target: API_TARGET, changeOrigin: true },
       '/rooms': { target: API_TARGET, changeOrigin: true },
       '/users': { target: API_TARGET, changeOrigin: true },
       '/crypto': { target: API_TARGET, changeOrigin: true },

@@ -3,6 +3,10 @@ import { Stack, router, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { View, ActivityIndicator, StyleSheet, Platform } from 'react-native';
+import {
+  SafeAreaProvider,
+  initialWindowMetrics,
+} from 'react-native-safe-area-context';
 import * as Notifications from 'expo-notifications';
 import { getToken, removeToken } from '../lib/auth-storage';
 import { onAuthChanged, emitAuthChanged } from '../lib/auth-events';
@@ -31,9 +35,14 @@ function openChatFromData(data: unknown): void {
 
 export default function RootLayout() {
   return (
-    <ThemeProvider>
-      <RootNavigator />
-    </ThemeProvider>
+    // Свой провайдер с initialMetrics: системные отступы (в т.ч. нижняя
+    // навигационная панель Android в edge-to-edge) доступны с первого кадра,
+    // и таб-бар не перекрывается кнопками системы.
+    <SafeAreaProvider initialMetrics={initialWindowMetrics}>
+      <ThemeProvider>
+        <RootNavigator />
+      </ThemeProvider>
+    </SafeAreaProvider>
   );
 }
 

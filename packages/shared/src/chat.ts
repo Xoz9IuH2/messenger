@@ -5,7 +5,7 @@
  * Именно это чаще всего дублировалось в двух приложениях и расходилось
  * (например, обработка `room:deleted` правилась в двух местах).
  */
-import type { Room } from './index.js';
+import type { AttachmentKind, Room } from './index.js';
 
 /** Отображаемое имя чата: у лички — собеседник, у группы/комнаты — название. */
 export function roomDisplayName(room: Room): string {
@@ -18,9 +18,50 @@ export function roomDisplayName(room: Room): string {
   return room.name ?? 'Чат';
 }
 
+/**
+ * Короткий текст для превью сообщения в списке чатов и цитатах.
+ * Если текста нет, показываем, что это стикер, голосовое, фото, видео и т.д.
+ */
+export function messagePreviewText(message: {
+  text?: string | null;
+  stickerId?: string | null;
+  attachment?: {
+    kind?: AttachmentKind;
+    mime?: string | null;
+    name?: string | null;
+  } | null;
+}): string {
+  const text = message.text?.trim();
+  if (text) return text;
+  if (message.stickerId) return 'Стикер';
+  const attachment = message.attachment;
+  if (!attachment) return '';
+  if (attachment.kind === 'voice') return 'Голосовое сообщение';
+  const mime = attachment.mime ?? '';
+  if (mime.startsWith('image/')) return 'Фото';
+  if (mime.startsWith('video/')) return 'Видео';
+  if (mime.startsWith('audio/')) return 'Аудио';
+  return attachment.name ? `Файл: ${attachment.name}` : 'Файл';
+}
+
 /** Текст последнего сообщения для превью или заглушка, если чат пустой. */
 export function roomPreviewText(room: Room): string {
-  return room.lastMessage?.text ?? 'Нет сообщений';
+  const last = room.lastMessage;
+  if (!last) return 'Нет сообщений';
+  const hasAttachment = !!(last.attachmentKind || last.attachmentMime || last.attachmentName);
+  return (
+    messagePreviewText({
+      text: last.text,
+      stickerId: last.stickerId ?? null,
+      attachment: hasAttachment
+        ? {
+            kind: last.attachmentKind ?? 'file',
+            mime: last.attachmentMime ?? null,
+            name: last.attachmentName ?? null,
+          }
+        : null,
+    }) || 'Нет сообщений'
+  );
 }
 
 /** Время последней активности чата — для сортировки (чаты без сообщений вниз). */

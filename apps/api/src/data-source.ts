@@ -5,6 +5,7 @@ import { DataSource } from 'typeorm';
 import { PasswordResetToken } from './modules/auth/password-reset-token.entity.js';
 import { Attachment } from './modules/attachments/attachment.entity.js';
 import { Message } from './modules/messages/message.entity.js';
+import { MessageHidden } from './modules/messages/message-hidden.entity.js';
 import { MessageReaction } from './modules/messages/message-reaction.entity.js';
 import { PushToken } from './modules/push/push-token.entity.js';
 import { RoomMember } from './modules/rooms/room-member.entity.js';
@@ -60,6 +61,7 @@ export const AppDataSource = new DataSource({
     Room,
     RoomMember,
     Message,
+    MessageHidden,
     MessageReaction,
     Attachment,
     PushToken,

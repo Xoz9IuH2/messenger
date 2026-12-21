@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   Attachment,
   Message,
+  MessageDeletedPayload,
   MessagePage,
   MessageReaction,
   MessageStatusPayload,
@@ -12,6 +13,7 @@ import type {
 import {
   Limits,
   WsEvents,
+  messagePreviewText,
   prependMessages,
   sortRoomsByActivity,
 } from '@messenger/shared';
@@ -24,13 +26,17 @@ export interface ChatState {
   activeRoom: Room | null;
   loading: boolean;
   error: string | null;
-  setActiveRoom: (room: Room | null) => void;
+  /** Если чат открыт из поиска — id сообщения, к которому нужно прокрутить. */
+  focusMessageId: string | null;
+  setActiveRoom: (room: Room | null, messageId?: string | null) => void;
+  clearFocusMessage: () => void;
   reload: (preferredId?: string) => Promise<Room | null>;
 }
 
 export function useChats(): ChatState {
   const [rooms, setRooms] = useState<Room[]>([]);
   const [activeRoom, setActiveRoom] = useState<Room | null>(null);
+  const [focusMessageId, setFocusMessageId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -126,6 +132,10 @@ export function useChats(): ChatState {
                       text: msg.text,
                       createdAt: msg.createdAt,
                       authorUsername: msg.authorUsername,
+                      stickerId: msg.stickerId ?? null,
+                      attachmentKind: msg.attachment?.kind ?? null,
+                      attachmentMime: msg.attachment?.mime ?? null,
+                      attachmentName: msg.attachment?.name ?? null,
                     },
                     // Своё сообщение и открытый чат счётчик не крутят.
                     unreadCount:
@@ -184,21 +194,29 @@ export function useChats(): ChatState {
     }
   }, [activeRoom]);
 
-  /** Выбор чата: сразу обнуляем его счётчик и отмечаем прочитанным на сервере. */
+  /**
+   * Выбор чата: сразу обнуляем его счётчик и отмечаем прочитанным на сервере.
+   * Второй аргумент — id сообщения для перехода (из результатов поиска).
+   */
   const selectRoom = useCallback(
-    (room: Room | null) => {
+    (room: Room | null, messageId: string | null = null) => {
       setActiveRoom(room);
+      setFocusMessageId(room ? messageId : null);
       if (room) markRead(room.id);
     },
     [markRead],
   );
+
+  const clearFocusMessage = useCallback(() => setFocusMessageId(null), []);
 
   return {
     rooms,
     activeRoom,
     loading,
     error,
+    focusMessageId,
     setActiveRoom: selectRoom,
+    clearFocusMessage,
     reload: load,
   };
 }
@@ -209,13 +227,19 @@ export interface UseChatMessages {
   loadingOlder: boolean;
   hasMore: boolean;
   error: string | null;
-  send: (text: string, replyTo?: Message | null, attachment?: Attachment | null) => void;
+  send: (
+    text: string,
+    replyTo?: Message | null,
+    attachment?: Attachment | null,
+    stickerId?: string | null,
+  ) => void;
   retry: (id: string) => void;
   loadOlder: () => Promise<void>;
   edit: (id: string, text: string) => Promise<void>;
-  remove: (id: string) => Promise<void>;
+  /** scope: 'all' — у всех, 'me' — скрыть только у себя. */
+  remove: (id: string, scope?: 'all' | 'me') => Promise<void>;
   toggleReaction: (id: string, emoji: string) => Promise<void>;
-  forward: (id: string, toRoomId: string) => Promise<void>;
+  forward: (id: string, toRoomId: string, caption?: string) => Promise<void>;
   reload: () => void;
 }
 
@@ -233,6 +257,8 @@ interface PendingEntry {
   replyToId?: string;
   /** id вложения, приложенного к сообщению (необязательно). */
   attachmentId?: string;
+  /** id стикера (необязательно). */
+  stickerId?: string;
   /** Уже ушло в сокет — не повторяем при реконнекте, чтобы не задвоить. */
   emitted: boolean;
 }
@@ -252,6 +278,7 @@ export function useChatMessages(roomId: string | null): UseChatMessages {
   const myIdRef = useRef('');
   const myNameRef = useRef('');
   const pendingRef = useRef<Map<string, PendingEntry>>(new Map());
+  const reactionInFlightRef = useRef<Set<string>>(new Set());
   const oldestRef = useRef<string | null>(null);
   const hasMoreRef = useRef(false);
   const loadingOlderRef = useRef(false);
@@ -279,6 +306,7 @@ export function useChatMessages(roomId: string | null): UseChatMessages {
         text: entry.text,
         replyToId: entry.replyToId,
         attachmentId: entry.attachmentId,
+        stickerId: entry.stickerId,
       });
       entry.emitted = true;
     }
@@ -303,6 +331,7 @@ export function useChatMessages(roomId: string | null): UseChatMessages {
     setHasMore(false);
     oldestRef.current = null;
     pendingRef.current.clear();
+    reactionInFlightRef.current.clear();
 
     const attach = () => {
       const socket = getSocket();
@@ -316,12 +345,26 @@ export function useChatMessages(roomId: string | null): UseChatMessages {
         if (!mounted || m.roomId !== roomId) return;
         const outgoing = m.authorId === myIdRef.current;
         if (outgoing) {
-          const idx = messagesRef.current.findIndex(
-            (x) => x.pending && x.text === m.text,
-          );
-          if (idx >= 0) {
-            pendingRef.current.delete(messagesRef.current[idx].id);
-            applyMessages((prev) => prev.map((x, i) => (i === idx ? m : x)));
+          // Ищем своё оптимистичное сообщение по всем признакам: одинаковый
+          // текст у двух сообщений (или два стикера подряд) не должен
+          // приводить к замене не того пузыря.
+          let pendingId: string | null = null;
+          for (const [tempId, entry] of pendingRef.current) {
+            const sameMessage =
+              entry.text === m.text &&
+              (entry.attachmentId ?? null) === (m.attachment?.id ?? null) &&
+              (entry.stickerId ?? null) === (m.stickerId ?? null) &&
+              (entry.replyToId ?? null) === (m.replyTo?.id ?? null);
+            if (sameMessage) {
+              pendingId = tempId;
+              break;
+            }
+          }
+          if (pendingId) {
+            pendingRef.current.delete(pendingId);
+            applyMessages((prev) =>
+              prev.map((x) => (x.id === pendingId ? m : x)),
+            );
             return;
           }
         }
@@ -357,10 +400,16 @@ export function useChatMessages(roomId: string | null): UseChatMessages {
         );
       };
 
+      const handleDeleted = (p: MessageDeletedPayload) => {
+        if (!mounted || p.roomId !== roomId) return;
+        applyMessages((prev) => prev.filter((x) => x.id !== p.messageId));
+      };
+
       socket.on(WsEvents.MessageNew, handleNew);
       socket.on(WsEvents.Error, handleError);
       socket.on(WsEvents.MessageUpdated, handleUpdated);
       socket.on(WsEvents.MessageStatus, handleStatus);
+      socket.on(WsEvents.MessageDeleted, handleDeleted);
 
       flushPending();
 
@@ -370,6 +419,7 @@ export function useChatMessages(roomId: string | null): UseChatMessages {
         if (s && handleError) s.off(WsEvents.Error, handleError);
         if (s && handleUpdated) s.off(WsEvents.MessageUpdated, handleUpdated);
         if (s) s.off(WsEvents.MessageStatus, handleStatus);
+        if (s) s.off(WsEvents.MessageDeleted, handleDeleted);
         detachSocket = null;
       };
 
@@ -423,10 +473,16 @@ export function useChatMessages(roomId: string | null): UseChatMessages {
   }, [roomId, reloadKey, applyMessages, flushPending]);
 
   const send = useCallback(
-    (text: string, replyTo?: Message | null, attachment?: Attachment | null) => {
+    (
+      text: string,
+      replyTo?: Message | null,
+      attachment?: Attachment | null,
+      stickerId?: string | null,
+    ) => {
       if (!roomId) return;
       const trimmed = text.trim();
-      if (!trimmed && !attachment) return;
+      const sticker = stickerId ?? null;
+      if (!trimmed && !attachment && !sticker) return;
       tempCounter += 1;
       const tempId = `tmp-${Date.now()}-${tempCounter}`;
       const optimistic: UiMessage = {
@@ -441,11 +497,12 @@ export function useChatMessages(roomId: string | null): UseChatMessages {
           ? {
               id: replyTo.id,
               authorUsername: replyTo.authorUsername,
-              text: truncateReply(replyTo.text),
+              text: truncateReply(messagePreviewText(replyTo)),
             }
           : null,
         reactions: [],
         attachment: attachment ?? null,
+        stickerId: sticker,
         forwardedFrom: null,
         deliveredAt: null,
         readAt: null,
@@ -455,6 +512,7 @@ export function useChatMessages(roomId: string | null): UseChatMessages {
         text: trimmed,
         replyToId: replyTo?.id,
         attachmentId: attachment?.id,
+        stickerId: sticker ?? undefined,
         emitted: false,
       });
       applyMessages((prev) => [...prev, optimistic]);
@@ -471,6 +529,7 @@ export function useChatMessages(roomId: string | null): UseChatMessages {
         text: msg.text,
         replyToId: msg.replyTo?.id,
         attachmentId: msg.attachment?.id,
+        stickerId: msg.stickerId ?? undefined,
         emitted: false,
       });
       applyMessages((prev) =>
@@ -488,19 +547,33 @@ export function useChatMessages(roomId: string | null): UseChatMessages {
       if (!roomId) return;
       const trimmed = text.trim();
       if (!trimmed) return;
-      const backup = messagesRef.current;
+      const target = messagesRef.current.find((m) => m.id === id);
+      if (!target) return;
+      const prevText = target.text;
+      const prevEditedAt = target.editedAt;
       applyMessages((prev) =>
         prev.map((m) =>
           m.id === id ? { ...m, text: trimmed, editedAt: new Date().toISOString() } : m,
         ),
       );
       try {
-        await apiRequest<Message>(`/rooms/${roomId}/messages/${id}`, {
+        const updated = await apiRequest<Message>(`/rooms/${roomId}/messages/${id}`, {
           method: 'PATCH',
           body: JSON.stringify({ text: trimmed }),
         });
+        // Применяем ответ только к этому сообщению — остальные (включая
+        // параллельные реакции и новые сообщения) не откатываются.
+        applyMessages((prev) =>
+          prev.map((m) =>
+            m.id === id ? { ...m, text: updated.text, editedAt: updated.editedAt } : m,
+          ),
+        );
       } catch (err) {
-        applyMessages(() => backup);
+        applyMessages((prev) =>
+          prev.map((m) =>
+            m.id === id ? { ...m, text: prevText, editedAt: prevEditedAt } : m,
+          ),
+        );
         setError(
           err instanceof Error ? err.message : 'Не удалось изменить сообщение',
         );
@@ -510,16 +583,26 @@ export function useChatMessages(roomId: string | null): UseChatMessages {
   );
 
   const remove = useCallback(
-    async (id: string) => {
+    async (id: string, scope: 'all' | 'me' = 'all') => {
       if (!roomId) return;
-      const backup = messagesRef.current;
+      const index = messagesRef.current.findIndex((m) => m.id === id);
+      if (index < 0) return;
+      const removed = messagesRef.current[index];
       applyMessages((prev) => prev.filter((m) => m.id !== id));
       try {
-        await apiRequest<void>(`/rooms/${roomId}/messages/${id}`, {
-          method: 'DELETE',
-        });
+        await apiRequest<void>(
+          `/rooms/${roomId}/messages/${id}${scope === 'me' ? '?scope=me' : ''}`,
+          { method: 'DELETE' },
+        );
       } catch (err) {
-        applyMessages(() => backup);
+        // Возвращаем только удалённое сообщение на его место, не трогая
+        // остальную ленту, которая могла измениться за время запроса.
+        applyMessages((prev) => {
+          if (prev.some((m) => m.id === id)) return prev;
+          const next = [...prev];
+          next.splice(Math.min(index, next.length), 0, removed);
+          return next;
+        });
         setError(
           err instanceof Error ? err.message : 'Не удалось удалить сообщение',
         );
@@ -528,30 +611,68 @@ export function useChatMessages(roomId: string | null): UseChatMessages {
     [applyMessages, roomId],
   );
 
-  /** Поставить/снять свою реакцию. Оптимистично, с откатом при ошибке. */
+  /**
+   * Поставить/снять свою реакцию. Оптимистично обновляем только это сообщение
+   * и только нужный эмодзи; при ошибке откатываем лишь свою реакцию, а при
+   * успехе синхронизируем с сервером только этот эмодзи, не затирая остальные.
+   * Повторный клик по тому же эмодзи в полёте игнорируется.
+   */
   const toggleReaction = useCallback(
     async (id: string, emoji: string) => {
       if (!roomId) return;
       const msg = messagesRef.current.find((m) => m.id === id);
       if (!msg) return;
       const me = myIdRef.current;
+      if (!me) return;
+      const flightKey = `${id}:${emoji}`;
+      if (reactionInFlightRef.current.has(flightKey)) return;
+
       const mine =
         msg.reactions.find((r) => r.emoji === emoji)?.userIds.includes(me) ??
         false;
-      const backup = messagesRef.current;
+      reactionInFlightRef.current.add(flightKey);
+
       applyMessages((prev) =>
         prev.map((m) =>
-          m.id === id ? { ...m, reactions: toggleLocal(m.reactions, emoji, me, !mine) } : m,
+          m.id === id
+            ? { ...m, reactions: toggleLocal(m.reactions, emoji, me, !mine) }
+            : m,
         ),
       );
+
       try {
-        await apiRequest<Message>(
-          `/rooms/${roomId}/messages/${id}/reactions${mine ? `/${encodeURIComponent(emoji)}` : ''}`,
-          mine ? { method: 'DELETE' } : { method: 'POST', body: JSON.stringify({ emoji }) },
+        const updated = await apiRequest<Message>(
+          `/rooms/${roomId}/messages/${id}/reactions${
+            mine ? `/${encodeURIComponent(emoji)}` : ''
+          }`,
+          mine
+            ? { method: 'DELETE' }
+            : { method: 'POST', body: JSON.stringify({ emoji }) },
+        );
+        // Применяем только переключаемый эмодзи: ответ сервера может не
+        // содержать реакции, которые поставили параллельно в других клиентах.
+        applyMessages((prev) =>
+          prev.map((m) =>
+            m.id === id
+              ? { ...m, reactions: syncReaction(m.reactions, emoji, updated.reactions) }
+              : m,
+          ),
         );
       } catch (err) {
-        applyMessages(() => backup);
-        setError(err instanceof Error ? err.message : 'Не удалось поставить реакцию');
+        // Откат идемпотентен: снимаем/возвращаем только мой голос за этот
+        // эмодзи и не затираем реакции других людей и других сообщений.
+        applyMessages((prev) =>
+          prev.map((m) =>
+            m.id === id
+              ? { ...m, reactions: toggleLocal(m.reactions, emoji, me, mine) }
+              : m,
+          ),
+        );
+        setError(
+          err instanceof Error ? err.message : 'Не удалось поставить реакцию',
+        );
+      } finally {
+        reactionInFlightRef.current.delete(flightKey);
       }
     },
     [applyMessages, roomId],
@@ -559,15 +680,21 @@ export function useChatMessages(roomId: string | null): UseChatMessages {
 
   /** Переслать сообщение в другой чат. Появляется там по событию message:new. */
   const forward = useCallback(
-    async (id: string, toRoomId: string) => {
+    async (id: string, toRoomId: string, caption?: string) => {
       if (!roomId) return;
       try {
         await apiRequest<Message>(`/rooms/${roomId}/messages/${id}/forward`, {
           method: 'POST',
-          body: JSON.stringify({ toRoomId }),
+          body: JSON.stringify({
+            toRoomId,
+            ...(caption && caption.trim() ? { caption: caption.trim() } : {}),
+          }),
         });
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Не удалось переслать сообщение');
+        const message = err instanceof Error ? err.message : 'Не удалось переслать сообщение';
+        setError(message);
+        // Диалог ждёт ошибку, чтобы остаться открытым и показать её пользователю.
+        throw new Error(message);
       }
     },
     [roomId],
@@ -640,6 +767,21 @@ function toggleLocal(
     }
   }
   return clone;
+}
+
+/**
+ * Берём из ответа сервера только тот эмодзи, который переключали.
+ * Остальные реакции сохраняем как есть: их могли изменить параллельно.
+ */
+function syncReaction(
+  reactions: MessageReaction[],
+  emoji: string,
+  server: MessageReaction[],
+): MessageReaction[] {
+  const incoming = server.find((r) => r.emoji === emoji);
+  const rest = reactions.filter((r) => r.emoji !== emoji);
+  if (!incoming || incoming.userIds.length === 0) return rest;
+  return [...rest, { emoji, userIds: [...incoming.userIds] }];
 }
 
 /** Текст цитаты для оптимистичного превью: тот же предел, что и на сервере. */

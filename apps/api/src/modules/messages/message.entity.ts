@@ -46,11 +46,28 @@ export class Message {
   @Column({ type: 'uuid', nullable: true })
   replyToId!: string | null;
 
+  /** id стикера из общего реестра `STICKERS` или null. */
+  @Column({ type: 'varchar', length: 64, nullable: true })
+  stickerId!: string | null;
+
   @Column({ type: 'varchar', length: 64, nullable: true })
   replyToAuthorUsername!: string | null;
 
   @Column({ type: 'text', nullable: true })
   replyToText!: string | null;
+
+  /** Медиа-подсказка цитаты: тип/ MIME / имя вложения исходного сообщения. */
+  @Column({ type: 'varchar', length: 16, nullable: true })
+  replyToAttachmentKind!: string | null;
+
+  @Column({ type: 'varchar', length: 128, nullable: true })
+  replyToAttachmentMime!: string | null;
+
+  @Column({ type: 'varchar', length: 255, nullable: true })
+  replyToAttachmentName!: string | null;
+
+  @Column({ type: 'varchar', length: 64, nullable: true })
+  replyToStickerId!: string | null;
 
   /** Вложение сообщения (одно на сообщение) или null. */
   @Column({ type: 'uuid', nullable: true })
