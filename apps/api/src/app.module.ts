@@ -15,6 +15,7 @@ import { PushModule } from './modules/push/push.module.js';
 import { RoomsModule } from './modules/rooms/rooms.module.js';
 import { UsersModule } from './modules/users/users.module.js';
 import { validateEnv } from './config/env.validation.js';
+import { buildJwtOptions } from './config/jwt.config.js';
 
 @Module({
   imports: [
@@ -60,13 +61,8 @@ import { validateEnv } from './config/env.validation.js';
       global: true,
       imports: [ConfigModule],
       inject: [ConfigService],
-      useFactory: (config: ConfigService) => ({
-        secret: config.get<string>('JWT_SECRET'),
-        // Долгий срок: пользователя не должно выкидывать из сессии каждый час.
-        // Отзыв всё равно мгновенный при смене пароля — через tokenVersion в БД.
-        // Переопределяется переменной JWT_EXPIRES_IN (например, '7d', '12h').
-        signOptions: { expiresIn: config.get<string>('JWT_EXPIRES_IN') ?? '30d' },
-      }),
+      // Опции (в т.ч. долгий срок жизни токена) — в config/jwt.config.ts.
+      useFactory: buildJwtOptions,
     }),
 
     TypeOrmModule.forRootAsync({
